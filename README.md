@@ -34,7 +34,7 @@ The script fetches Cycles v5.2.0 and the parts of Blender's prebuilt libraries t
     work/install/lib/          Cycles' libraries and GPU kernels
     work/install/license/      their licences
 
-Each GPU kernel takes about 30 minutes and 8 GB of memory, one at a time; the default builds four (RTX 20, 30, 40 and 50) plus PTX for newer cards. `scripts/build.sh --help` lists the options. The OptiX headers come from [NVIDIA/optix-dev](https://github.com/NVIDIA/optix-dev) under NVIDIA's licence; they are needed to build, not to run.
+Each CUDA kernel takes a few minutes (2.5 to 4 on GitHub's 4-core machines) and several GB of memory, and they build one at a time; the default builds four (RTX 20, 30, 40 and 50) plus PTX for newer cards. `scripts/build.sh --help` lists the options. The OptiX headers come from [NVIDIA/optix-dev](https://github.com/NVIDIA/optix-dev) under NVIDIA's licence; they are needed to build, not to run.
 
 ## Use
 

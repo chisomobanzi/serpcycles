@@ -25,8 +25,8 @@
 #   --python PY        the Python to build for, default python3
 #   --jobs N           parallel jobs, default the number of CPUs
 #
-# Each GPU kernel takes a long time (about 30 minutes) and about 8 GB of
-# memory; --gpu builds them one at a time.
+# Each CUDA kernel takes a few minutes (2.5 to 4 on GitHub's 4-core
+# machines) and several GB of memory; --gpu builds them one at a time.
 set -euo pipefail
 
 CYCLES_TAG=v5.2.0
