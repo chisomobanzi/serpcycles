@@ -39,3 +39,44 @@ jobs:
         with:
           name: spheres
           path: spheres.png
+
+  windows-cpu:
+    name: Windows x86_64, CPU
+    runs-on: windows-2025
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Before the checkout, so the scripts and the patch keep their LF.
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/cache@v4
+        with:
+          path: work/cycles
+          key: cycles-v5.2.0-windows_x64-1
+
+      - name: Build
+        run: scripts/build.sh --work work --python python --jobs 4
+
+      - name: What was installed
+        run: find work/install -maxdepth 2 -not -path '*/source/*' | sort
+
+      - name: Smoke test
+        run: |
+          python -m pip install --quiet numpy
+          python tests/smoke_api.py --prefix work/install --device CPU --no-perf
+
+      - name: Example
+        run: python examples/render_sphere.py --prefix work/install --device CPU --samples 32 --out spheres.png
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spheres-windows
+          path: spheres.png

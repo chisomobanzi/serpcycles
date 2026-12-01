@@ -5,6 +5,11 @@
 #   <prefix>/lib          Cycles' libraries and GPU kernels
 #   <prefix>/license      their licences
 #
+# On Windows it runs in Git Bash with Visual Studio's MSVC, for the CPU
+# or --gpu-host: the GPU kernels are the same files on every system, so they
+# come from a Linux build. Cycles' DLLs go beside the module there, in
+# <prefix>/serpcycles, which is where Windows looks for a module's DLLs.
+#
 # usage: scripts/build.sh [options]
 #   --gpu              NVIDIA support with its kernels (OptiX and CUDA); needs
 #                      the CUDA toolkit
@@ -44,7 +49,7 @@ cuda=/usr/local/cuda
 work=$ROOT/work
 prefix=""
 python=python3
-jobs=$(nproc)
+jobs=$(nproc 2>/dev/null || echo 4)
 while [ $# -gt 0 ]; do
   case $1 in
     --gpu) mode=gpu ;;
@@ -66,6 +71,17 @@ done
 if [ $mode = kernel ] && ! [[ $kernel =~ ^(optix|sm_[0-9]+|compute_[0-9]+)$ ]]; then
   echo "--kernel takes sm_XX, compute_XX or optix, not '$kernel'" >&2; exit 2
 fi
+
+case $(uname -s) in
+  MINGW*|MSYS*|CYGWIN*) os=windows; libplat=windows_x64 ;;
+  *) os=linux; libplat=linux_x64 ;;
+esac
+if [ $os = windows ] && { [ $mode = gpu ] || [ $mode = kernel ]; }; then
+  echo "on Windows, build for the CPU or with --gpu-host; take the GPU kernels from a Linux build" >&2
+  exit 2
+fi
+# CMake on Windows wants C:/like/this, not Git Bash's /c/like/this.
+nat() { if [ $os = windows ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 
 if [ $mode != kernel ] && [ $mode != fetch ]; then
   python=$(command -v "$python") || { echo "no Python called $python" >&2; exit 1; }
@@ -96,23 +112,36 @@ else
   git lfs version > /dev/null 2>&1 || { echo "git-lfs is needed (apt install git-lfs)" >&2; exit 1; }
 
   # Cycles, at the tag this module is written against.
+  # As committed: the patch below is applied to these files, and Windows'
+  # usual CRLF checkout would not match it.
   if [ ! -d "$cycles/.git" ]; then
-    git clone --depth 1 --branch "$CYCLES_TAG" https://projects.blender.org/blender/cycles.git "$cycles"
+    git -c core.autocrlf=false clone --depth 1 --branch "$CYCLES_TAG" \
+      https://projects.blender.org/blender/cycles.git "$cycles"
   fi
 
   # Blender's prebuilt libraries for that Cycles (git LFS), without the large
-  # parts Cycles does not use here: about 250 MB of the 2.2 GB. Embree is
-  # built with Intel GPU support, so it needs dpcpp's libsycl to load even
-  # with no Intel GPU.
+  # parts Cycles does not use here: about 250 MB of the 2.2 GB on Linux.
+  # Embree is built with Intel GPU support, so it needs dpcpp's SYCL runtime
+  # to load even with no Intel GPU. Windows' libraries also carry debug
+  # builds and their symbols, which a release build never reads.
   # Cycles marks the submodule "update = none"; its `make update` turns it on
   # like this first.
-  git -C "$cycles" config --local submodule.lib/linux_x64.update checkout
-  GIT_LFS_SKIP_SMUDGE=1 git -C "$cycles" submodule update --init --depth 1 lib/linux_x64
-  libs=$cycles/lib/linux_x64
+  git -C "$cycles" config --local submodule.lib/$libplat.update checkout
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$cycles" -c core.autocrlf=false \
+    submodule update --init --depth 1 lib/$libplat
+  libs=$cycles/lib/$libplat
   git -C "$libs" lfs install --local > /dev/null
-  git -C "$libs" lfs pull \
-    --exclude="dpcpp/**,llvm/**,python/**,usd/**,osl/**,shaderc/**,ffmpeg/**,openvdb/**,alembic/**,materialx/**"
-  git -C "$libs" lfs pull --include="dpcpp/lib/libsycl*,dpcpp/lib/libur_*,dpcpp/lib/libxptifw*"
+  skip="dpcpp/**,llvm/**,python/**,usd/**,osl/**,shaderc/**,ffmpeg/**,openvdb/**,alembic/**,materialx/**"
+  if [ $os = windows ]; then
+    skip+=",MaterialX/**,**/*.pdb,**/*_d.lib,**/*_d.dll,**/*_d_*.lib,**/*_d_*.dll,**/*_debug.lib,**/*_debug.dll"
+    sycl="dpcpp/bin/sycl8.dll,dpcpp/bin/ur_loader.dll,dpcpp/bin/ur_win_proxy_loader.dll"
+    sycl+=",dpcpp/bin/ur_adapter_level_zero.dll,dpcpp/bin/ur_adapter_level_zero_v2.dll,dpcpp/bin/xptifw.dll"
+    sycl+=",dpcpp/lib/sycl8.lib"
+  else
+    sycl="dpcpp/lib/libsycl*,dpcpp/lib/libur_*,dpcpp/lib/libxptifw*"
+  fi
+  git -C "$libs" lfs pull --exclude="$skip"
+  git -C "$libs" lfs pull --include="$sycl"
   touch "$fetched"
 fi
 
@@ -144,7 +173,7 @@ case $mode in
     # toolkit; it looks for the kernels in <prefix>/lib when a GPU is used.
     flags=(-DWITH_CYCLES_DEVICE_CUDA=ON -DWITH_CYCLES_DEVICE_OPTIX=ON
            -DWITH_CYCLES_CUDA_BINARIES=OFF -DWITH_CUDA_DYNLOAD=ON
-           "-DOPTIX_ROOT_DIR=$work/optix") ;;
+           "-DOPTIX_ROOT_DIR=$(nat "$work/optix")") ;;
   kernel)
     # The OptiX kernels' target comes after the CUDA one, so for those an
     # empty list keeps every CUDA kernel out of the build.
@@ -158,13 +187,13 @@ esac
 if [ $mode != kernel ]; then
   # pybind11, for this build only.
   "$python" -m pip install --quiet --upgrade --target "$work/deps" "pybind11==$PYBIND11_VERSION"
-  flags+=(-DSERPENTINE_BINDING_DIR="$ROOT/binding"
-          -Dpybind11_DIR="$work/deps/pybind11/share/cmake/pybind11"
-          -DPYBIND11_FINDPYTHON=ON -DPython_EXECUTABLE="$python")
+  flags+=(-DSERPENTINE_BINDING_DIR="$(nat "$ROOT/binding")"
+          -Dpybind11_DIR="$(nat "$work/deps/pybind11/share/cmake/pybind11")"
+          -DPYBIND11_FINDPYTHON=ON -DPython_EXECUTABLE="$(nat "$python")")
 fi
 
-cmake -S "$cycles" -B "$build" \
-  -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_BUILD_TYPE=Release \
+cmake -S "$(nat "$cycles")" -B "$(nat "$build")" \
+  -DCMAKE_INSTALL_PREFIX="$(nat "$prefix")" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
   -DWITH_CYCLES_STANDALONE_GUI=OFF -DWITH_CYCLES_USD=OFF \
   -DWITH_CYCLES_HYDRA_RENDER_DELEGATE=OFF -DWITH_CYCLES_OSL=OFF \
@@ -185,8 +214,13 @@ if [ $mode = kernel ]; then
   ls -l "$prefix/lib"/kernel_*.zst
   exit 0
 fi
-cmake --build "$build" -j "$jobs"
-cmake --install "$build"
+cmake --build "$(nat "$build")" --config Release -j "$jobs"
+cmake --install "$(nat "$build")" --config Release
+if [ $os = windows ]; then
+  # Cycles installs its DLLs, and the C++ runtime's, at the top of the
+  # prefix, beside where its own program would go.
+  mv "$prefix"/*.dll "$prefix/serpcycles/"
+fi
 if [ $mode != cpu ]; then
   mkdir -p "$prefix/license"
   cp "$work/optix/LICENSE.txt" "$prefix/license/NVIDIA-OptiX-SDK-license.txt"
