@@ -22,4 +22,4 @@ Use:
 sky/studio_small_09_2k.exr is a studio sky (Poly Haven, CC0) to light a
 scene with: pass its path to set_environment(). serpcycles.json lists the
 Python versions and GPU kernels inside and names the sky. The licences are
-in LICENSE, NOTICE.txt and license/.
+in LICENSE.txt, NOTICE.txt and license/.

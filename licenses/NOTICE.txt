@@ -3,7 +3,7 @@ serpcycles: Python bindings for Cycles, Blender's path tracer
 This download contains:
 
 - serpcycles/, the module: Copyright 2026 Chisomo Banzi, under the Apache
-  License 2.0 (LICENSE).
+  License 2.0 (LICENSE.txt).
 
 - Cycles, compiled into the module and into the GPU kernels in lib/:
   Copyright the Blender Foundation and Cycles' contributors, under the

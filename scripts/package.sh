@@ -80,7 +80,9 @@ fi
 [ ! -d "$pkg/lib" ] || find "$pkg/lib" -maxdepth 1 \( -name 'kernel_*.cubin' -o -name 'kernel_*.ptx' \) -delete
 rm -f "$pkg/cycles" "$pkg/cycles_precompute" "$pkg/cycles.exe" "$pkg/cycles_precompute.exe"
 
-cp "$ROOT/LICENSE" "$pkg/LICENSE"
+# LICENSE.txt, not LICENSE: beside license/ that would be one name to
+# Windows and macOS, and the folder could not be unpacked.
+cp "$ROOT/LICENSE" "$pkg/LICENSE.txt"
 cp "$ROOT/licenses/blender-v5.2.0-license.md" "$pkg/license/blender-libraries-license.md"
 cp "$ROOT/licenses/NOTICE.txt" "$pkg/NOTICE.txt"
 sed "s/@VERSION@/$version/g" "$ROOT/licenses/$readme" > "$pkg/README.txt"
@@ -202,6 +204,10 @@ check_windows() {
 }
 
 if [ "$platform" = linux-x86_64 ]; then check_linux; else check_windows; fi
+
+# Windows and macOS see two names that differ only in case as one.
+same=$(cd "$stage" && find "$name" | tr '[:upper:]' '[:lower:]' | sort | uniq -d)
+[ -z "$same" ] || { echo "names that differ only in case: $same" >&2; exit 1; }
 
 # Reproducible: names sorted, one owner, times from the commit.
 epoch=${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct 2>/dev/null || date +%s)}

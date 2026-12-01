@@ -265,7 +265,7 @@ jobs:
         run: |
           (cd dist && sha256sum -c SHA256SUMS)
           python -m pip install --quiet numpy
-          python -c "import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter='data')" dist/serpcycles-*.tar.xz pkg
+          python -c "import sys, tarfile; f = {'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}; tarfile.open(sys.argv[1]).extractall(sys.argv[2], **f)" dist/serpcycles-*.tar.xz pkg
           prefix=$(echo pkg/serpcycles-*)
           python -c "import sys; print(sys.version)"
           python tests/smoke_api.py --prefix "$prefix" --device CPU --hdri "$prefix/sky/studio_small_09_2k.exr"
