@@ -15,10 +15,19 @@ Early. Every call is tested, but the API may change before 1.0.
 | | |
 |---|---|
 | Platform | Linux x86_64. Windows is next, then macOS. |
-| Python | 3.12 (other versions should build, untested) |
+| Python | 3.10 to 3.14 |
 | Devices | NVIDIA through OptiX or CUDA, and any x86-64 CPU |
 | Cycles | v5.2.0, with Blender's prebuilt libraries |
-| Install | Build from source for now; prebuilt downloads are coming. |
+| Install | [Download](#download) it prebuilt, or build it from source |
+
+## Download
+
+[serpcycles 0.1.0](https://github.com/chisomobanzi/serpcycles/releases/tag/v0.1.0) comes prebuilt for Linux x86_64: 92 MB, 215 MB unpacked. It holds the module for Python 3.10 to 3.14, Cycles with its libraries, GPU kernels for NVIDIA cards from the GTX 10 series onwards (driver 570 or newer) and a CC0 studio sky to light scenes with. It runs on glibc 2.28 or newer (Ubuntu 20.04, Debian 10, RHEL 8 and later); without an NVIDIA card, Cycles renders on the CPU.
+
+    sha256sum -c SHA256SUMS                   # both files from the release, side by side
+    tar xf serpcycles-0.1.0-linux-x86_64.tar.xz
+
+The folder it unpacks to is the prefix: use `serpcycles-0.1.0-linux-x86_64` where the examples below say `work/install`. Its sky is `sky/studio_small_09_2k.exr` inside it.
 
 ## Build
 
