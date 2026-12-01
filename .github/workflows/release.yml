@@ -3,12 +3,12 @@ name: release
 # The prebuilt Linux download: GPU kernels built in parallel, a module for
 # each Python built on AlmaLinux 8 (glibc 2.28) so it runs on most Linux
 # systems, the two put together and checked, then tested on four
-# distributions. A tag (v0.1.0) or the draft_release input makes a draft
-# GitHub release of it; publishing the draft stays a person's decision.
+# distributions. Run by hand with draft_release, it makes a draft GitHub
+# release of it; publishing the draft stays a person's decision, and that
+# is what makes the v<version> tag. No tag trigger: that tag could start a
+# second build, whose release step would then fail on the tag.
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       draft_release:
@@ -225,7 +225,7 @@ jobs:
   release:
     name: Draft release
     needs: [assemble, test]
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.draft_release
+    if: inputs.draft_release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -241,10 +241,6 @@ jobs:
         run: |
           version=$(sed -n 's/.*m\.attr("__version__") = "\([^"]*\)".*/\1/p' binding/serpcycles.cpp)
           tag="v$version"
-          if [[ "$GITHUB_REF" == refs/tags/* ]] && [ "${GITHUB_REF#refs/tags/}" != "$tag" ]; then
-            echo "tag ${GITHUB_REF#refs/tags/} does not match the module's version $version" >&2
-            exit 1
-          fi
           cat > notes.md <<EOF
           Prebuilt serpcycles $version for Linux x86_64: the module for Python 3.10 to 3.14, Cycles 5.2.0 with its libraries, and GPU kernels for NVIDIA GTX 10, GTX 16 and RTX 20 to 50 cards, with PTX for newer ones. Use NVIDIA driver 570 or newer. Without an NVIDIA card, Cycles renders on the CPU.
 
