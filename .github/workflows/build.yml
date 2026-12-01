@@ -1,0 +1,41 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux-cpu:
+    name: Linux x86_64, CPU
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Cycles and Blender's libraries change only with the Cycles version.
+      - uses: actions/cache@v4
+        with:
+          path: work/cycles
+          key: cycles-v5.2.0-linux_x64-1
+
+      - name: Build
+        run: scripts/build.sh --work work --python python --jobs 4
+
+      - name: Smoke test
+        run: |
+          python -m pip install --quiet numpy
+          python tests/smoke_api.py --prefix work/install --device CPU --no-perf
+
+      - name: Example
+        run: python examples/render_sphere.py --prefix work/install --device CPU --samples 32 --out spheres.png
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spheres
+          path: spheres.png

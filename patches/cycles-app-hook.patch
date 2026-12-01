@@ -1,0 +1,13 @@
+diff --git a/src/app/CMakeLists.txt b/src/app/CMakeLists.txt
+index a04fd60..8d66e0f 100644
+--- a/src/app/CMakeLists.txt
++++ b/src/app/CMakeLists.txt
+@@ -172,3 +172,8 @@ if(WITH_CYCLES_PRECOMPUTE)
+     TARGETS cycles_precompute
+     DESTINATION ${app_install_dir})
+ endif()
++
++# serpcycles: the Python module, built and linked like the standalone app.
++if(SERPENTINE_BINDING_DIR)
++  add_subdirectory(${SERPENTINE_BINDING_DIR} serpentine_binding)
++endif()
