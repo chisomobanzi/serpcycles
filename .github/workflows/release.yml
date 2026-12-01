@@ -3,7 +3,10 @@ name: release
 # The prebuilt Linux download: GPU kernels built in parallel, a module for
 # each Python built on AlmaLinux 8 (glibc 2.28) so it runs on most Linux
 # systems, the two put together and checked, then tested on four
-# distributions. Run by hand with draft_release, it makes a draft GitHub
+# distributions. The Windows download beside it: a module for each Python
+# built with MSVC, the same GPU kernels (they are not tied to a system),
+# checked and tested on two Windows. Run by hand with draft_release, it
+# makes a draft GitHub
 # release of it; publishing the draft stays a person's decision, and that
 # is what makes the v<version> tag. No tag trigger: that tag could start a
 # second build, whose release step would then fail on the tag.
@@ -22,6 +25,7 @@ permissions:
 env:
   # Bump the -N when a cached piece must be built again.
   SOURCES_KEY: cycles-v5.2.0-linux_x64-2
+  WINDOWS_SOURCES_KEY: cycles-v5.2.0-windows_x64-1
   KERNELS_KEY: cycles-v5.2.0-cuda12.8-optix8.1-1
 
 jobs:
@@ -132,6 +136,141 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  windows-sources:
+    name: Cycles and its libraries, Windows
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Before the checkout, so the scripts and the patch keep their LF.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: work/cycles
+          key: ${{ env.WINDOWS_SOURCES_KEY }}
+      - run: scripts/build.sh --fetch-only --work work
+
+  windows-modules:
+    name: Windows module for Python ${{ matrix.python }}
+    needs: windows-sources
+    runs-on: windows-2025
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: work/cycles
+          key: ${{ env.WINDOWS_SOURCES_KEY }}
+          fail-on-cache-miss: true
+      - name: Build
+        run: |
+          echo "TAG=cp$(echo "${{ matrix.python }}" | tr -d .)" >> "$GITHUB_ENV"
+          scripts/build.sh --gpu-host --work work --python python --jobs 4
+      - name: Smoke test (CPU)
+        run: |
+          python -m pip install --quiet numpy
+          python tests/smoke_api.py --prefix work/install --device CPU
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp work/install/serpcycles/_serpcycles.cp*-win_amd64.pyd out/
+          tar -C work -cf "install-$TAG.tar" install
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-module-${{ env.TAG }}
+          path: out/_serpcycles.cp*-win_amd64.pyd
+          if-no-files-found: error
+          retention-days: 7
+      # The DLLs are the same for every Python; one copy is enough.
+      - if: matrix.python == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-install-cp312
+          path: install-cp312.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-assemble:
+    name: Put the Windows download together
+    needs: [kernels, windows-modules]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-install-cp312
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: windows-module-*
+          path: modules
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kernel-*
+          path: kernels
+          merge-multiple: true
+      - name: Package
+        run: |
+          tar -xf install-cp312.tar
+          scripts/package.sh --platform windows-x86_64 --install install \
+            --modules modules --kernels kernels --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*
+          if-no-files-found: error
+
+  windows-test:
+    name: Test on ${{ matrix.name }}
+    needs: windows-assemble
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows Server 2022, Python 3.10
+            runner: windows-2022
+            python: "3.10"
+          - name: Windows Server 2025, Python 3.14
+            runner: windows-2025
+            python: "3.14"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-windows
+          path: dist
+      # Unpacked with Python's tarfile, as Serpentine3D does it.
+      - name: Check, unpack, run
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          python -m pip install --quiet numpy
+          python -c "import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter='data')" dist/serpcycles-*.tar.xz pkg
+          prefix=$(echo pkg/serpcycles-*)
+          python -c "import sys; print(sys.version)"
+          python tests/smoke_api.py --prefix "$prefix" --device CPU --hdri "$prefix/sky/studio_small_09_2k.exr"
+          python examples/render_sphere.py --prefix "$prefix" --device CPU --samples 16 --hdri "$prefix/sky/studio_small_09_2k.exr" --out spheres.png
+
   assemble:
     name: Put it together
     needs: [kernels, modules]
@@ -226,7 +365,7 @@ jobs:
 
   release:
     name: Draft release
-    needs: [assemble, test]
+    needs: [assemble, test, windows-assemble, windows-test]
     if: inputs.draft_release
     runs-on: ubuntu-24.04
     permissions:
@@ -235,8 +374,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: dist
+          pattern: dist*
           path: dist
+          merge-multiple: true
+      - name: One SHA256SUMS for both downloads
+        run: cd dist && sha256sum serpcycles-*.tar.xz > SHA256SUMS && cat SHA256SUMS
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -244,11 +386,11 @@ jobs:
           version=$(sed -n 's/.*m\.attr("__version__") = "\([^"]*\)".*/\1/p' binding/serpcycles.cpp)
           tag="v$version"
           cat > notes.md <<EOF
-          Prebuilt serpcycles $version for Linux x86_64: the module for Python 3.10 to 3.14, Cycles 5.2.0 with its libraries, and GPU kernels for NVIDIA GTX 10, GTX 16 and RTX 20 to 50 cards, with PTX for newer ones, and a CC0 studio sky to light scenes with (Poly Haven's Studio Small 09, in sky/). Use NVIDIA driver 570 or newer. Without an NVIDIA card, Cycles renders on the CPU.
+          Prebuilt serpcycles $version for Linux x86_64 and Windows x86_64: the module for Python 3.10 to 3.14, Cycles 5.2.0 with its libraries, and GPU kernels for NVIDIA GTX 10, GTX 16 and RTX 20 to 50 cards, with PTX for newer ones, and a CC0 studio sky to light scenes with (Poly Haven's Studio Small 09, in sky/). Use NVIDIA driver 570 or newer. Without an NVIDIA card, Cycles renders on the CPU.
 
-          Runs on glibc 2.28 or newer: Ubuntu 20.04, Debian 10, RHEL 8 and later. Unpack it anywhere and see README.txt inside; \`sha256sum -c SHA256SUMS\` checks the download.
+          The Linux download runs on glibc 2.28 or newer: Ubuntu 20.04, Debian 10, RHEL 8 and later. The Windows one runs on Windows 10 and 11 with Python from python.org, and carries the Visual C++ runtime it needs. Unpack either anywhere and see README.txt inside; \`sha256sum -c SHA256SUMS\` checks the downloads.
 
-          Built by .github/workflows/release.yml from $GITHUB_SHA, and tested on the CPU on Ubuntu 22.04, Debian 12, AlmaLinux 8 and Fedora 44.
+          Built by .github/workflows/release.yml from $GITHUB_SHA, and tested on the CPU on Ubuntu 22.04, Debian 12, AlmaLinux 8, Fedora 44, Windows Server 2022 and Windows Server 2025.
           EOF
           gh release create "$tag" dist/* --draft --title "serpcycles $version" \
             --notes-file notes.md --target "$GITHUB_SHA"
