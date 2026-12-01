@@ -65,15 +65,18 @@ if [ ! -d "$cycles/.git" ]; then
 fi
 
 # Blender's prebuilt libraries for that Cycles (git LFS), without the large
-# parts Cycles does not use here: about 490 MB instead of 2.2 GB. Embree is
+# parts Cycles does not use here: about 250 MB of the 2.2 GB. Embree is
 # built with Intel GPU support, so it needs dpcpp's libsycl to load even
 # with no Intel GPU.
+# Cycles marks the submodule "update = none"; its `make update` turns it on
+# like this first.
+git -C "$cycles" config --local submodule.lib/linux_x64.update checkout
 GIT_LFS_SKIP_SMUDGE=1 git -C "$cycles" submodule update --init --depth 1 lib/linux_x64
 libs=$cycles/lib/linux_x64
 git -C "$libs" lfs install --local > /dev/null
 git -C "$libs" lfs pull \
   --exclude="dpcpp/**,llvm/**,python/**,usd/**,osl/**,shaderc/**,ffmpeg/**,openvdb/**,alembic/**,materialx/**"
-git -C "$libs" lfs pull --include="dpcpp/lib/*.so*"
+git -C "$libs" lfs pull --include="dpcpp/lib/libsycl*,dpcpp/lib/libur_*,dpcpp/lib/libxptifw*"
 
 # The one change to Cycles: build the module inside its CMake tree.
 git -C "$cycles" checkout -- src/app/CMakeLists.txt

@@ -62,7 +62,7 @@ Things about driving Cycles 5.2 directly that took a while to find, for anyone d
 
 1. Cycles 5.2 keeps mesh positions as an attribute: `resize_mesh()`, then `get_position_for_write()`; triangles, shader and smooth flags are filled in place, then `tag_*_modified()`. There is no `set_verts`.
 2. Blender's libraries find their own dependencies only beside themselves (`$ORIGIN`), so they must be installed together: `cmake --install` puts them in `<prefix>/lib`, and the module sits in `<prefix>/serpcycles` with RUNPATH `$ORIGIN/../lib`.
-3. Blender's Embree is built with Intel GPU (SYCL) support, so `libembree4.so` needs `libsycl.so.8` and `libur_loader` from `dpcpp/lib` (26 MB) even with no Intel GPU.
+3. Blender's Embree is built with Intel GPU (SYCL) support, so `libembree4.so` needs `libsycl.so.8` and `libur_loader` from `dpcpp/lib` (about 26 MB) even with no Intel GPU.
 4. The display buffer arrives bottom row first.
 5. Building one NVIDIA kernel (a single nvcc job) took the laptop below 2 GB of free memory with other large programs open. Build GPU kernels one at a time, with plenty of memory free.
 6. `SessionParams::denoise_device` defaults to the CPU. Left there, asking for the OptiX denoiser silently gives OpenImageDenoise on the CPU. Set it to the render device.

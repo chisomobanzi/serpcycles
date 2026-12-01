@@ -28,7 +28,7 @@ You need git with git-lfs, CMake, a C++20 compiler and Python with its headers (
     scripts/build.sh --gpu                # with NVIDIA kernels; needs the CUDA toolkit (12.8 tested)
     scripts/build.sh --gpu --cuda-arch sm_120   # one GPU generation only (here RTX 50)
 
-The script fetches Cycles v5.2.0 and the parts of Blender's prebuilt libraries that Cycles uses (about 490 MB of the 2.2 GB), builds Cycles with the module and installs both into `work/install`:
+The script fetches Cycles v5.2.0 and the parts of Blender's prebuilt libraries that Cycles uses (about 250 MB of the 2.2 GB), builds Cycles with the module and installs both into `work/install`:
 
     work/install/serpcycles/   the module
     work/install/lib/          Cycles' libraries and GPU kernels
