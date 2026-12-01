@@ -65,7 +65,6 @@ if [ $mode = kernel ] && ! [[ $kernel =~ ^(optix|sm_[0-9]+|compute_[0-9]+)$ ]]; 
   echo "--kernel takes sm_XX, compute_XX or optix, not '$kernel'" >&2; exit 2
 fi
 
-git lfs version > /dev/null 2>&1 || { echo "git-lfs is needed (apt install git-lfs)" >&2; exit 1; }
 if [ $mode != kernel ] && [ $mode != fetch ]; then
   python=$(command -v "$python") || { echo "no Python called $python" >&2; exit 1; }
   pytag=$("$python" -c 'import sys; print("cp%d%d" % sys.version_info[:2])')
@@ -86,24 +85,34 @@ else
   build=$work/build-$mode-$pytag
 fi
 
-# Cycles, at the tag this module is written against.
-if [ ! -d "$cycles/.git" ]; then
-  git clone --depth 1 --branch "$CYCLES_TAG" https://projects.blender.org/blender/cycles.git "$cycles"
-fi
+# A complete fetch leaves this behind, so a copy of the sources (a CI cache,
+# say) builds without git-lfs.
+fetched=$cycles/.serpcycles-fetched-$CYCLES_TAG
+if [ -f "$fetched" ]; then
+  echo "using the sources fetched before ($cycles)"
+else
+  git lfs version > /dev/null 2>&1 || { echo "git-lfs is needed (apt install git-lfs)" >&2; exit 1; }
 
-# Blender's prebuilt libraries for that Cycles (git LFS), without the large
-# parts Cycles does not use here: about 250 MB of the 2.2 GB. Embree is
-# built with Intel GPU support, so it needs dpcpp's libsycl to load even
-# with no Intel GPU.
-# Cycles marks the submodule "update = none"; its `make update` turns it on
-# like this first.
-git -C "$cycles" config --local submodule.lib/linux_x64.update checkout
-GIT_LFS_SKIP_SMUDGE=1 git -C "$cycles" submodule update --init --depth 1 lib/linux_x64
-libs=$cycles/lib/linux_x64
-git -C "$libs" lfs install --local > /dev/null
-git -C "$libs" lfs pull \
-  --exclude="dpcpp/**,llvm/**,python/**,usd/**,osl/**,shaderc/**,ffmpeg/**,openvdb/**,alembic/**,materialx/**"
-git -C "$libs" lfs pull --include="dpcpp/lib/libsycl*,dpcpp/lib/libur_*,dpcpp/lib/libxptifw*"
+  # Cycles, at the tag this module is written against.
+  if [ ! -d "$cycles/.git" ]; then
+    git clone --depth 1 --branch "$CYCLES_TAG" https://projects.blender.org/blender/cycles.git "$cycles"
+  fi
+
+  # Blender's prebuilt libraries for that Cycles (git LFS), without the large
+  # parts Cycles does not use here: about 250 MB of the 2.2 GB. Embree is
+  # built with Intel GPU support, so it needs dpcpp's libsycl to load even
+  # with no Intel GPU.
+  # Cycles marks the submodule "update = none"; its `make update` turns it on
+  # like this first.
+  git -C "$cycles" config --local submodule.lib/linux_x64.update checkout
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$cycles" submodule update --init --depth 1 lib/linux_x64
+  libs=$cycles/lib/linux_x64
+  git -C "$libs" lfs install --local > /dev/null
+  git -C "$libs" lfs pull \
+    --exclude="dpcpp/**,llvm/**,python/**,usd/**,osl/**,shaderc/**,ffmpeg/**,openvdb/**,alembic/**,materialx/**"
+  git -C "$libs" lfs pull --include="dpcpp/lib/libsycl*,dpcpp/lib/libur_*,dpcpp/lib/libxptifw*"
+  touch "$fetched"
+fi
 
 # The one change to Cycles: build the module inside its CMake tree.
 git -C "$cycles" checkout -- src/app/CMakeLists.txt

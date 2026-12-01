@@ -21,10 +21,8 @@ permissions:
 
 env:
   # Bump the -N when a cached piece must be built again.
-  SOURCES_KEY: cycles-v5.2.0-linux_x64-1
+  SOURCES_KEY: cycles-v5.2.0-linux_x64-2
   KERNELS_KEY: cycles-v5.2.0-cuda12.8-optix8.1-1
-  GIT_LFS_VERSION: v3.8.1
-  GIT_LFS_SHA256: e72cf723a4a660438862282e8aecf3885fc8123e88bfcad534cf6b941a354b75
 
 jobs:
   sources:
@@ -90,21 +88,17 @@ jobs:
       matrix:
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
-      # zstd as well, or the cache action would look for a gzip copy of the
-      # sources the Ubuntu jobs saved with zstd, and miss.
-      - name: git-lfs and zstd
-        run: |
-          dnf install -y -q zstd
-          curl -sSfL -o /tmp/git-lfs.tgz \
-            "https://github.com/git-lfs/git-lfs/releases/download/$GIT_LFS_VERSION/git-lfs-linux-amd64-$GIT_LFS_VERSION.tar.gz"
-          echo "$GIT_LFS_SHA256  /tmp/git-lfs.tgz" | sha256sum -c -
-          tar -xzf /tmp/git-lfs.tgz -C /tmp
-          install /tmp/git-lfs-${GIT_LFS_VERSION#v}/git-lfs /usr/local/bin/git-lfs
+      # Without zstd the cache action would look for a gzip copy of the
+      # sources the Ubuntu job saved with zstd, and miss. The sources come
+      # only from that cache: there is no git-lfs in here.
+      - name: zstd
+        run: dnf install -y -q zstd
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
         with:
           path: work/cycles
           key: ${{ env.SOURCES_KEY }}
+          fail-on-cache-miss: true
       - name: Build
         run: |
           tag=cp$(echo "${{ matrix.python }}" | tr -d .)
