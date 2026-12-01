@@ -1,0 +1,27 @@
+serpcycles: Python bindings for Cycles, Blender's path tracer
+
+This download contains:
+
+- serpcycles/, the module: Copyright 2026 Chisomo Banzi, under the Apache
+  License 2.0 (LICENSE).
+
+- Cycles, compiled into the module and into the GPU kernels in lib/:
+  Copyright the Blender Foundation and Cycles' contributors, under the
+  Apache License 2.0. license/readme.txt and the other texts in license/
+  cover code Cycles adapted from elsewhere. Its kernel sources are in
+  source/.
+
+- The other libraries in lib/: OpenImageIO, OpenColorIO, OpenEXR, Imath,
+  Embree, Open Image Denoise, oneTBB, OpenSubdiv, OpenJPH, and the parts of
+  Intel's oneAPI DPC++ runtime that Embree loads. These are Blender 5.2's
+  prebuilt builds, unchanged. Their licences and copyright notices are in
+  license/blender-libraries-license.md. That is Blender's own list, so it
+  also covers libraries that are not included here, and Blender itself,
+  which is not included either.
+
+- The GPU kernels in lib/ were compiled with NVIDIA's CUDA compiler and the
+  OptiX 8.1 headers. NVIDIA's OptiX SDK licence is in
+  license/NVIDIA-OptiX-SDK-license.txt.
+
+serpcycles is not affiliated with, or endorsed by, the Blender Foundation
+or NVIDIA.

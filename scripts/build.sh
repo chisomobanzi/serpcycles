@@ -6,8 +6,15 @@
 #   <prefix>/license      their licences
 #
 # usage: scripts/build.sh [options]
-#   --gpu              NVIDIA kernels (OptiX and CUDA); needs the CUDA toolkit
-#   --cuda-arch LIST   GPU kernels to build, default "sm_75;sm_86;sm_89;sm_120;compute_75"
+#   --gpu              NVIDIA support with its kernels (OptiX and CUDA); needs
+#                      the CUDA toolkit
+#   --gpu-host         NVIDIA support without the kernels, so no CUDA toolkit
+#                      is needed; add the kernels to <prefix>/lib with --kernel
+#   --kernel ARCH      build one GPU kernel into <prefix>/lib and nothing else:
+#                      sm_XX or compute_XX for CUDA, or optix; needs the CUDA
+#                      toolkit
+#   --fetch-only       fetch Cycles and the libraries, then stop
+#   --cuda-arch LIST   kernels for --gpu, default "sm_75;sm_86;sm_89;sm_120;compute_75"
 #                      (RTX 20, 30, 40 and 50, and PTX for newer cards)
 #   --cuda DIR         the CUDA toolkit, default /usr/local/cuda
 #   --native           the CPU kernel for this machine only: quicker to build,
@@ -19,7 +26,7 @@
 #   --jobs N           parallel jobs, default the number of CPUs
 #
 # Each GPU kernel takes a long time (about 30 minutes) and about 8 GB of
-# memory; they build one at a time.
+# memory; --gpu builds them one at a time.
 set -euo pipefail
 
 CYCLES_TAG=v5.2.0
@@ -27,7 +34,8 @@ OPTIX_TAG=v8.1.0
 PYBIND11_VERSION=3.1.0
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
-gpu=OFF
+mode=cpu
+kernel=""
 native=OFF
 arch="sm_75;sm_86;sm_89;sm_120;compute_75"
 cuda=/usr/local/cuda
@@ -37,7 +45,10 @@ python=python3
 jobs=$(nproc)
 while [ $# -gt 0 ]; do
   case $1 in
-    --gpu) gpu=ON ;;
+    --gpu) mode=gpu ;;
+    --gpu-host) mode=gpu-host ;;
+    --kernel) mode=kernel; kernel=$2; shift ;;
+    --fetch-only) mode=fetch ;;
     --cuda-arch) arch=$2; shift ;;
     --cuda) cuda=$2; shift ;;
     --native) native=ON ;;
@@ -45,19 +56,35 @@ while [ $# -gt 0 ]; do
     --prefix) prefix=$2; shift ;;
     --python) python=$2; shift ;;
     --jobs) jobs=$2; shift ;;
-    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
 done
+if [ $mode = kernel ] && ! [[ $kernel =~ ^(optix|sm_[0-9]+|compute_[0-9]+)$ ]]; then
+  echo "--kernel takes sm_XX, compute_XX or optix, not '$kernel'" >&2; exit 2
+fi
 
 git lfs version > /dev/null 2>&1 || { echo "git-lfs is needed (apt install git-lfs)" >&2; exit 1; }
-python=$(command -v "$python") || { echo "no Python called $python" >&2; exit 1; }
+if [ $mode != kernel ] && [ $mode != fetch ]; then
+  python=$(command -v "$python") || { echo "no Python called $python" >&2; exit 1; }
+  pytag=$("$python" -c 'import sys; print("cp%d%d" % sys.version_info[:2])')
+fi
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
 prefix=${prefix:-$work/install}
-build=$work/build-$([ $gpu = ON ] && echo gpu || echo cpu)
+mkdir -p "$prefix"
+prefix=$(cd "$prefix" && pwd)
 cycles=$work/cycles
+# One build folder per kind of build, and per Python for the module, since
+# a folder configured for one Python keeps that Python's module suffix.
+if [ $mode = kernel ]; then
+  build=$work/build-kernel-$kernel
+elif [ $mode = fetch ]; then
+  build=""
+else
+  build=$work/build-$mode-$pytag
+fi
 
 # Cycles, at the tag this module is written against.
 if [ ! -d "$cycles/.git" ]; then
@@ -81,21 +108,48 @@ git -C "$libs" lfs pull --include="dpcpp/lib/libsycl*,dpcpp/lib/libur_*,dpcpp/li
 # The one change to Cycles: build the module inside its CMake tree.
 git -C "$cycles" checkout -- src/app/CMakeLists.txt
 git -C "$cycles" apply "$ROOT/patches/cycles-app-hook.patch"
+[ $mode = fetch ] && { echo "fetched into $cycles"; exit 0; }
 
-# pybind11, for this build only.
-"$python" -m pip install --quiet --upgrade --target "$work/deps" "pybind11==$PYBIND11_VERSION"
-
-gpu_flags=()
-if [ $gpu = ON ]; then
-  # NVIDIA's OptiX headers, under NVIDIA's licence: needed to build, not to run.
-  if [ ! -d "$work/optix" ]; then
-    git clone --depth 1 --branch "$OPTIX_TAG" https://github.com/NVIDIA/optix-dev.git "$work/optix"
-  fi
+# NVIDIA's OptiX headers, under NVIDIA's licence: needed to build, not to run.
+if [ $mode != cpu ] && [ ! -d "$work/optix" ]; then
+  git clone --depth 1 --branch "$OPTIX_TAG" https://github.com/NVIDIA/optix-dev.git "$work/optix"
+fi
+if [ $mode = gpu ] || [ $mode = kernel ]; then
   [ -x "$cuda/bin/nvcc" ] || { echo "no nvcc in $cuda/bin (see --cuda)" >&2; exit 1; }
   export PATH=$cuda/bin:$PATH
-  gpu_flags=(-DWITH_CYCLES_CUDA_BINARIES=ON "-DCYCLES_CUDA_BINARIES_ARCH=$arch"
-             -DWITH_CYCLES_CUDA_BUILD_SERIAL=ON "-DOPTIX_ROOT_DIR=$work/optix"
-             "-DCUDA_TOOLKIT_ROOT_DIR=$cuda")
+fi
+
+flags=()
+case $mode in
+  cpu)
+    flags=(-DWITH_CYCLES_DEVICE_CUDA=OFF -DWITH_CYCLES_DEVICE_OPTIX=OFF) ;;
+  gpu)
+    flags=(-DWITH_CYCLES_DEVICE_CUDA=ON -DWITH_CYCLES_DEVICE_OPTIX=ON
+           -DWITH_CYCLES_CUDA_BINARIES=ON "-DCYCLES_CUDA_BINARIES_ARCH=$arch"
+           -DWITH_CYCLES_CUDA_BUILD_SERIAL=ON "-DOPTIX_ROOT_DIR=$work/optix"
+           "-DCUDA_TOOLKIT_ROOT_DIR=$cuda") ;;
+  gpu-host)
+    # Cycles loads the CUDA driver at run time, so the host side needs no
+    # toolkit; it looks for the kernels in <prefix>/lib when a GPU is used.
+    flags=(-DWITH_CYCLES_DEVICE_CUDA=ON -DWITH_CYCLES_DEVICE_OPTIX=ON
+           -DWITH_CYCLES_CUDA_BINARIES=OFF -DWITH_CUDA_DYNLOAD=ON
+           "-DOPTIX_ROOT_DIR=$work/optix") ;;
+  kernel)
+    # The OptiX kernels' target comes after the CUDA one, so for those an
+    # empty list keeps every CUDA kernel out of the build.
+    k_arch=$kernel
+    k_optix=OFF
+    if [ "$kernel" = optix ]; then k_arch=""; k_optix=ON; fi
+    flags=(-DWITH_CYCLES_DEVICE_CUDA=ON "-DWITH_CYCLES_DEVICE_OPTIX=$k_optix"
+           -DWITH_CYCLES_CUDA_BINARIES=ON "-DCYCLES_CUDA_BINARIES_ARCH=$k_arch"
+           "-DOPTIX_ROOT_DIR=$work/optix" "-DCUDA_TOOLKIT_ROOT_DIR=$cuda") ;;
+esac
+if [ $mode != kernel ]; then
+  # pybind11, for this build only.
+  "$python" -m pip install --quiet --upgrade --target "$work/deps" "pybind11==$PYBIND11_VERSION"
+  flags+=(-DSERPENTINE_BINDING_DIR="$ROOT/binding"
+          -Dpybind11_DIR="$work/deps/pybind11/share/cmake/pybind11"
+          -DPYBIND11_FINDPYTHON=ON -DPython_EXECUTABLE="$python")
 fi
 
 cmake -S "$cycles" -B "$build" \
@@ -105,12 +159,25 @@ cmake -S "$cycles" -B "$build" \
   -DWITH_CYCLES_HYDRA_RENDER_DELEGATE=OFF -DWITH_CYCLES_OSL=OFF \
   -DWITH_CYCLES_ALEMBIC=OFF -DWITH_CYCLES_OPENVDB=OFF -DWITH_CYCLES_NANOVDB=OFF \
   -DWITH_CYCLES_PATH_GUIDING=OFF -DWITH_CYCLES_NATIVE_ONLY=$native \
-  -DWITH_CYCLES_DEVICE_CUDA=$gpu -DWITH_CYCLES_DEVICE_OPTIX=$gpu \
   -DWITH_CYCLES_DEVICE_HIP=OFF -DWITH_CYCLES_DEVICE_ONEAPI=OFF \
-  "${gpu_flags[@]}" \
-  -DSERPENTINE_BINDING_DIR="$ROOT/binding" \
-  -Dpybind11_DIR="$work/deps/pybind11/share/cmake/pybind11" \
-  -DPYBIND11_FINDPYTHON=ON -DPython_EXECUTABLE="$python"
+  "${flags[@]}"
+
+if [ $mode = kernel ]; then
+  mkdir -p "$prefix/lib"
+  if [ "$kernel" = optix ]; then
+    cmake --build "$build" -j "$jobs" --target cycles_kernel_optix
+    cp "$build"/src/kernel/device/optix/kernel_optix*.ptx.zst "$prefix/lib/"
+  else
+    cmake --build "$build" -j "$jobs" --target cycles_kernel_cuda
+    cp "$build"/src/kernel/device/cuda/kernel_"$kernel".*.zst "$prefix/lib/"
+  fi
+  ls -l "$prefix/lib"/kernel_*.zst
+  exit 0
+fi
 cmake --build "$build" -j "$jobs"
 cmake --install "$build"
+if [ $mode != cpu ]; then
+  mkdir -p "$prefix/license"
+  cp "$work/optix/LICENSE.txt" "$prefix/license/NVIDIA-OptiX-SDK-license.txt"
+fi
 echo "installed into $prefix"

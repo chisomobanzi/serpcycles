@@ -1,0 +1,256 @@
+name: release
+
+# The prebuilt Linux download: GPU kernels built in parallel, a module for
+# each Python built on AlmaLinux 8 (glibc 2.28) so it runs on most Linux
+# systems, the two put together and checked, then tested on four
+# distributions. A tag (v0.1.0) or the draft_release input makes a draft
+# GitHub release of it; publishing the draft stays a person's decision.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      draft_release:
+        description: "Make a draft GitHub release from this build"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # Bump the -N when a cached piece must be built again.
+  SOURCES_KEY: cycles-v5.2.0-linux_x64-1
+  KERNELS_KEY: cycles-v5.2.0-cuda12.8-optix8.1-1
+  GIT_LFS_VERSION: v3.8.1
+  GIT_LFS_SHA256: e72cf723a4a660438862282e8aecf3885fc8123e88bfcad534cf6b941a354b75
+
+jobs:
+  sources:
+    name: Cycles and its libraries
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: work/cycles
+          key: ${{ env.SOURCES_KEY }}
+      - run: scripts/build.sh --fetch-only --work work
+
+  kernels:
+    name: GPU kernel ${{ matrix.kernel }}
+    needs: sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        kernel: [sm_75, sm_86, sm_89, sm_120, compute_75, optix]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kernel from an earlier build
+        id: cached
+        uses: actions/cache@v4
+        with:
+          path: kernel-out
+          key: kernel-${{ matrix.kernel }}-${{ env.KERNELS_KEY }}
+      - if: steps.cached.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: work/cycles
+          key: ${{ env.SOURCES_KEY }}
+      - name: CUDA 12.8
+        if: steps.cached.outputs.cache-hit != 'true'
+        run: |
+          wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
+          sudo dpkg -i cuda-keyring_1.1-1_all.deb
+          sudo apt-get update -q
+          sudo apt-get install -y -q cuda-nvcc-12-8 cuda-cudart-dev-12-8
+      - name: Build
+        if: steps.cached.outputs.cache-hit != 'true'
+        run: >-
+          scripts/build.sh --kernel ${{ matrix.kernel }} --cuda /usr/local/cuda-12.8
+          --work work --prefix kernel-out --jobs 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ matrix.kernel }}
+          path: kernel-out/lib/kernel_*.zst
+          if-no-files-found: error
+          retention-days: 7
+
+  modules:
+    name: Module for Python ${{ matrix.python }}
+    needs: sources
+    runs-on: ubuntu-24.04
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      # zstd as well, or the cache action would look for a gzip copy of the
+      # sources the Ubuntu jobs saved with zstd, and miss.
+      - name: git-lfs and zstd
+        run: |
+          dnf install -y -q zstd
+          curl -sSfL -o /tmp/git-lfs.tgz \
+            "https://github.com/git-lfs/git-lfs/releases/download/$GIT_LFS_VERSION/git-lfs-linux-amd64-$GIT_LFS_VERSION.tar.gz"
+          echo "$GIT_LFS_SHA256  /tmp/git-lfs.tgz" | sha256sum -c -
+          tar -xzf /tmp/git-lfs.tgz -C /tmp
+          install /tmp/git-lfs-${GIT_LFS_VERSION#v}/git-lfs /usr/local/bin/git-lfs
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: work/cycles
+          key: ${{ env.SOURCES_KEY }}
+      - name: Build
+        run: |
+          tag=cp$(echo "${{ matrix.python }}" | tr -d .)
+          echo "PY=/opt/python/$tag-$tag/bin/python" >> "$GITHUB_ENV"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          scripts/build.sh --gpu-host --work work --python "/opt/python/$tag-$tag/bin/python" --jobs 4
+      - name: Smoke test (CPU)
+        run: |
+          "$PY" -m pip install --quiet numpy
+          "$PY" tests/smoke_api.py --prefix work/install --device CPU
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp work/install/serpcycles/_serpcycles.cpython-*.so out/
+          tar -C work -cf "install-$TAG.tar" install
+      - uses: actions/upload-artifact@v4
+        with:
+          name: module-${{ env.TAG }}
+          path: out/_serpcycles.cpython-*.so
+          if-no-files-found: error
+          retention-days: 7
+      # The libraries are the same for every Python; one copy is enough.
+      - if: matrix.python == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-cp312
+          path: install-cp312.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    name: Put it together
+    needs: [kernels, modules]
+    runs-on: ubuntu-24.04
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: install-cp312
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: module-*
+          path: modules
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kernel-*
+          path: kernels
+          merge-multiple: true
+      - name: Package
+        run: |
+          tar -xf install-cp312.tar
+          scripts/package.sh --install install --modules modules --kernels kernels --out dist
+      - name: Smoke test of the package (CPU)
+        run: |
+          mkdir -p /tmp/pkg
+          tar -xJf dist/serpcycles-*.tar.xz -C /tmp/pkg
+          PY=/opt/python/cp312-cp312/bin/python
+          "$PY" -m pip install --quiet numpy
+          "$PY" tests/smoke_api.py --prefix /tmp/pkg/serpcycles-* --device CPU
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
+
+  test:
+    name: Test on ${{ matrix.name }}
+    needs: assemble
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 22.04, Python 3.10
+            runner: ubuntu-22.04
+            image: ""
+            setup: python -m pip install --quiet numpy
+            python: python
+          - name: Debian 12, Python 3.11
+            runner: ubuntu-24.04
+            image: debian:12
+            setup: apt-get update -q && apt-get install -y -q python3 python3-numpy xz-utils
+            python: python3
+          - name: AlmaLinux 8, Python 3.12
+            runner: ubuntu-24.04
+            image: almalinux:8
+            setup: dnf install -y -q python3.12 python3.12-pip xz && python3.12 -m pip install --quiet numpy
+            python: python3.12
+          - name: Fedora 44, Python 3.14
+            runner: ubuntu-24.04
+            image: fedora:44
+            setup: dnf install -y -q python3 python3-numpy xz
+            python: python3
+    steps:
+      - if: matrix.image == ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Python and numpy
+        run: ${{ matrix.setup }}
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Check, unpack, run
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          mkdir -p /tmp/pkg
+          tar -xJf dist/serpcycles-*.tar.xz -C /tmp/pkg
+          ${{ matrix.python }} -c "import sys, platform; print(sys.version); print(platform.libc_ver())"
+          ${{ matrix.python }} tests/smoke_api.py --prefix /tmp/pkg/serpcycles-* --device CPU
+          ${{ matrix.python }} examples/render_sphere.py --prefix /tmp/pkg/serpcycles-* --device CPU --samples 16 --out /tmp/spheres.png
+
+  release:
+    name: Draft release
+    needs: [assemble, test]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.draft_release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/.*m\.attr("__version__") = "\([^"]*\)".*/\1/p' binding/serpcycles.cpp)
+          tag="v$version"
+          if [[ "$GITHUB_REF" == refs/tags/* ]] && [ "${GITHUB_REF#refs/tags/}" != "$tag" ]; then
+            echo "tag ${GITHUB_REF#refs/tags/} does not match the module's version $version" >&2
+            exit 1
+          fi
+          cat > notes.md <<EOF
+          Prebuilt serpcycles $version for Linux x86_64: the module for Python 3.10 to 3.14, Cycles 5.2.0 with its libraries, and GPU kernels for NVIDIA GTX 16 and RTX 20 to 50 cards (PTX for newer ones, driver 570 or newer). Without an NVIDIA card, Cycles renders on the CPU.
+
+          Runs on glibc 2.28 or newer: Ubuntu 20.04, Debian 10, RHEL 8 and later. Unpack it anywhere and see README.txt inside; \`sha256sum -c SHA256SUMS\` checks the download.
+
+          Built by .github/workflows/release.yml from $GITHUB_SHA, and tested on the CPU on Ubuntu 22.04, Debian 12, AlmaLinux 8 and Fedora 44.
+          EOF
+          gh release create "$tag" dist/* --draft --title "serpcycles $version" \
+            --notes-file notes.md --target "$GITHUB_SHA"
