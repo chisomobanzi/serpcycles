@@ -90,9 +90,12 @@ jobs:
     steps:
       # Without zstd the cache action would look for a gzip copy of the
       # sources the Ubuntu job saved with zstd, and miss. The sources come
-      # only from that cache: there is no git-lfs in here.
-      - name: zstd
-        run: dnf install -y -q zstd
+      # only from that cache: there is no git-lfs in here. They keep the
+      # Ubuntu job's owner, so git has to be told they are safe.
+      - name: zstd, and git trusting the restored sources
+        run: |
+          dnf install -y -q zstd
+          git config --global --add safe.directory '*'
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
         with:
