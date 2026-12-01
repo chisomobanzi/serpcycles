@@ -62,14 +62,14 @@ enum ViewTransform { VIEW_STANDARD = 0, VIEW_AGX = 1 };
 
 static inline float srgb_oetf(const float v)
 {
-  return v <= 0.0031308f ? 12.92f * v : 1.055f * powf(fmaxf(v, 0.0f), 1.0f / 2.4f) - 0.055f;
+  return v <= 0.0031308f ? 12.92f * v : 1.055f * powf(::fmaxf(v, 0.0f), 1.0f / 2.4f) - 0.055f;
 }
 
 /* The sRGB OETF and 8-bit quantization: the arithmetic the binding has always
  * used, so "standard" output stays bit-identical. */
 static inline uint8_t srgb8(const float v)
 {
-  return uint8_t(fminf(fmaxf(srgb_oetf(v), 0.0f), 1.0f) * 255.0f + 0.5f);
+  return uint8_t(::fminf(::fmaxf(srgb_oetf(v), 0.0f), 1.0f) * 255.0f + 0.5f);
 }
 
 /* AgX (Troy Sobotka), Blender's default look since 4.0, in Benjamin
@@ -132,7 +132,7 @@ static inline void agx_encode(const float in[3], float out[3])
   agx_inset.apply(in, v);
   for (int i = 0; i < 3; i++) {
     /* log2 of zero or less is undefined; anything that dark is black anyway. */
-    const float ev = fminf(fmaxf(log2f(fmaxf(v[i], 1e-10f)), agx_min_ev), agx_max_ev);
+    const float ev = ::fminf(::fmaxf(log2f(::fmaxf(v[i], 1e-10f)), agx_min_ev), agx_max_ev);
     s[i] = agx_contrast((ev - agx_min_ev) / (agx_max_ev - agx_min_ev));
   }
   agx_outset.apply(s, out);
@@ -152,7 +152,7 @@ struct AgxLut {
   }
   uint8_t operator()(const float x) const
   {
-    return v[int(fminf(fmaxf(x, 0.0f), 1.0f) * float(N) + 0.5f)];
+    return v[int(::fminf(::fmaxf(x, 0.0f), 1.0f) * float(N) + 0.5f)];
   }
 };
 static const AgxLut agx_lut;
@@ -182,7 +182,7 @@ static inline void convert_pixel(
     out[1] = srgb8(g * exposure);
     out[2] = srgb8(b * exposure);
   }
-  out[3] = uint8_t(fminf(fmaxf(a, 0.0f), 1.0f) * 255.0f + 0.5f);
+  out[3] = uint8_t(::fminf(::fmaxf(a, 0.0f), 1.0f) * 255.0f + 0.5f);
 }
 
 /* ------------------------------------------------------------------------
@@ -1035,7 +1035,7 @@ static py::tuple view_transform_test(
       float enc[3];
       agx_encode(c, enc);
       for (int k = 0; k < 3; k++) {
-        c[k] = srgb_oetf(powf(fmaxf(enc[k], 0.0f), 2.2f));
+        c[k] = srgb_oetf(powf(::fmaxf(enc[k], 0.0f), 2.2f));
       }
     }
     else {
@@ -1049,7 +1049,7 @@ static py::tuple view_transform_test(
     for (int k = 0; k < 3; k++) {
       of(i, k) = c[k];
     }
-    of(i, 3) = fminf(fmaxf(a, 0.0f), 1.0f);
+    of(i, 3) = ::fminf(::fmaxf(a, 0.0f), 1.0f);
   }
   return py::make_tuple(u8, fl);
 }
