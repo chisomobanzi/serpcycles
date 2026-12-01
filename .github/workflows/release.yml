@@ -270,6 +270,14 @@ jobs:
           python -c "import sys; print(sys.version)"
           python tests/smoke_api.py --prefix "$prefix" --device CPU --hdri "$prefix/sky/studio_small_09_2k.exr"
           python examples/render_sphere.py --prefix "$prefix" --device CPU --samples 16 --hdri "$prefix/sky/studio_small_09_2k.exr" --out spheres.png
+      # A Qt program has loaded Qt's own copy of the C++ runtime before the
+      # module asks for it, and Windows then hands the module that copy.
+      - name: Render in a process that loaded Qt first
+        run: |
+          python -m pip install --quiet PySide6-Essentials
+          prefix=$(echo pkg/serpcycles-*)
+          python -c "import runpy, sys; from PySide6 import QtCore, QtGui; print('Qt', QtCore.qVersion()); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')" \
+            examples/render_sphere.py --prefix "$prefix" --device CPU --samples 16 --out spheres-qt.png
 
   assemble:
     name: Put it together
