@@ -165,7 +165,8 @@ jobs:
           tar -xJf dist/serpcycles-*.tar.xz -C /tmp/pkg
           PY=/opt/python/cp312-cp312/bin/python
           "$PY" -m pip install --quiet numpy
-          "$PY" tests/smoke_api.py --prefix /tmp/pkg/serpcycles-* --device CPU
+          "$PY" tests/smoke_api.py --prefix /tmp/pkg/serpcycles-* --device CPU \
+            --hdri /tmp/pkg/serpcycles-*/sky/studio_small_09_2k.exr
       - uses: actions/upload-artifact@v4
         with:
           name: dist
@@ -219,8 +220,9 @@ jobs:
           mkdir -p /tmp/pkg
           tar -xJf dist/serpcycles-*.tar.xz -C /tmp/pkg
           ${{ matrix.python }} -c "import sys, platform; print(sys.version); print(platform.libc_ver())"
-          ${{ matrix.python }} tests/smoke_api.py --prefix /tmp/pkg/serpcycles-* --device CPU
-          ${{ matrix.python }} examples/render_sphere.py --prefix /tmp/pkg/serpcycles-* --device CPU --samples 16 --out /tmp/spheres.png
+          sky=$(echo /tmp/pkg/serpcycles-*/sky/studio_small_09_2k.exr)
+          ${{ matrix.python }} tests/smoke_api.py --prefix /tmp/pkg/serpcycles-* --device CPU --hdri "$sky"
+          ${{ matrix.python }} examples/render_sphere.py --prefix /tmp/pkg/serpcycles-* --device CPU --samples 16 --hdri "$sky" --out /tmp/spheres.png
 
   release:
     name: Draft release
@@ -242,7 +244,7 @@ jobs:
           version=$(sed -n 's/.*m\.attr("__version__") = "\([^"]*\)".*/\1/p' binding/serpcycles.cpp)
           tag="v$version"
           cat > notes.md <<EOF
-          Prebuilt serpcycles $version for Linux x86_64: the module for Python 3.10 to 3.14, Cycles 5.2.0 with its libraries, and GPU kernels for NVIDIA GTX 10, GTX 16 and RTX 20 to 50 cards, with PTX for newer ones. Use NVIDIA driver 570 or newer. Without an NVIDIA card, Cycles renders on the CPU.
+          Prebuilt serpcycles $version for Linux x86_64: the module for Python 3.10 to 3.14, Cycles 5.2.0 with its libraries, and GPU kernels for NVIDIA GTX 10, GTX 16 and RTX 20 to 50 cards, with PTX for newer ones, and a CC0 studio sky to light scenes with (Poly Haven's Studio Small 09, in sky/). Use NVIDIA driver 570 or newer. Without an NVIDIA card, Cycles renders on the CPU.
 
           Runs on glibc 2.28 or newer: Ubuntu 20.04, Debian 10, RHEL 8 and later. Unpack it anywhere and see README.txt inside; \`sha256sum -c SHA256SUMS\` checks the download.
 

@@ -11,13 +11,15 @@
 #
 # Every library in it is checked against the oldest Linux it is meant for:
 # nothing may need a newer glibc than MAX_GLIBC (2.28) or a newer libstdc++
-# than MAX_GLIBCXX (3.4.25, GCC 8's).
+# than MAX_GLIBCXX (3.4.25, GCC 8's). It also carries a default sky to light
+# scenes with, from assets/sky/, named in serpcycles.json.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 MAX_GLIBC=${MAX_GLIBC:-2.28}
 MAX_GLIBCXX=${MAX_GLIBCXX:-3.4.25}
 CYCLES_TAG=$(sed -n 's/^CYCLES_TAG=//p' "$ROOT/scripts/build.sh")
+SKY=studio_small_09_2k.exr
 
 install=""
 modules=""
@@ -29,7 +31,7 @@ while [ $# -gt 0 ]; do
     --modules) modules=$2; shift ;;
     --kernels) kernels=$2; shift ;;
     --out) out=$2; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -63,6 +65,8 @@ cp "$ROOT/LICENSE" "$pkg/LICENSE"
 cp "$ROOT/licenses/blender-v5.2.0-license.md" "$pkg/license/blender-libraries-license.md"
 cp "$ROOT/licenses/NOTICE.txt" "$pkg/NOTICE.txt"
 sed "s/@VERSION@/$version/g" "$ROOT/licenses/README-download.txt" > "$pkg/README.txt"
+mkdir -p "$pkg/sky"
+cp "$ROOT/assets/sky/$SKY" "$ROOT/assets/sky/README.md" "$pkg/sky/"
 
 # What is in it, for anyone checking a download without loading it.
 # Names matched in $1 (a glob), each cut down by the sed expression $2.
@@ -89,6 +93,7 @@ cat > "$pkg/serpcycles.json" <<EOF
   "cuda_kernels": $(json_list "$cubins"),
   "cuda_ptx": $(json_list "$ptx"),
   "optix_kernels": $optix,
+  "sky": "sky/$SKY",
   "requires": {"glibc": "$MAX_GLIBC", "glibcxx": "$MAX_GLIBCXX"},
   "commit": "$commit"
 }

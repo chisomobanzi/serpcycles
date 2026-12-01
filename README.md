@@ -47,7 +47,7 @@ sc.init("work/install")                    # where Cycles finds its kernels
 r = sc.Renderer("OPTIX", 960, 540)         # OPTIX, CUDA or CPU; falls back to the CPU
 gold = r.add_material((1.0, 0.77, 0.34), metallic=1.0, roughness=0.25)
 ring = r.add_mesh(vertices, triangles, gold)   # numpy (n, 3) float and (m, 3) int
-r.set_environment("sky.exr")
+r.set_environment("assets/sky/studio_small_09_2k.exr")   # a CC0 studio sky (Poly Haven)
 r.set_camera((0, -6, 3), (0, 0, 0.8), (0, 0, 1), 40.0)
 r.start()
 

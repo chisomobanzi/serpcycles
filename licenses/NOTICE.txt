@@ -23,5 +23,9 @@ This download contains:
   OptiX 8.1 headers. NVIDIA's OptiX SDK licence is in
   license/NVIDIA-OptiX-SDK-license.txt.
 
+- sky/studio_small_09_2k.exr, the default sky: Studio Small 09 by Sergej
+  Majboroda, from Poly Haven (https://polyhaven.com/a/studio_small_09),
+  under CC0, no rights reserved. sky/README.md says more.
+
 serpcycles is not affiliated with, or endorsed by, the Blender Foundation
 or NVIDIA.

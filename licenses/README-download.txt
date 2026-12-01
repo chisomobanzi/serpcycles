@@ -9,7 +9,8 @@ Needs:
   RHEL 8 and later, or any distribution as recent.
 - Python 3.10 to 3.14, with numpy.
 - For the GPU, an NVIDIA card from the GTX 10 series onwards (GTX 10,
-  GTX 16, RTX 20 to 50), with driver 570 or newer. Without one, Cycles renders on the CPU.
+  GTX 16, RTX 20 to 50), with driver 570 or newer. Without one, Cycles
+  renders on the CPU.
 
 Use:
 
@@ -18,5 +19,7 @@ Use:
     import _serpcycles as sc
     sc.init("/path/to/serpcycles-@VERSION@-linux-x86_64")
 
-serpcycles.json lists the Python versions and GPU kernels inside. The
-licences are in LICENSE, NOTICE.txt and license/.
+sky/studio_small_09_2k.exr is a studio sky (Poly Haven, CC0) to light a
+scene with: pass its path to set_environment(). serpcycles.json lists the
+Python versions and GPU kernels inside and names the sky. The licences are
+in LICENSE, NOTICE.txt and license/.
