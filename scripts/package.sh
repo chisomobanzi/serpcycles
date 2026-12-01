@@ -44,8 +44,8 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ -d "$install/serpcycles" ] && [ -d "$install/lib" ] || {
-  echo "--install must be a prefix with serpcycles/ and lib/" >&2; exit 2; }
+[ -d "$install/serpcycles" ] || {
+  echo "--install must be a prefix with serpcycles/ in it" >&2; exit 2; }
 [ -n "$out" ] || { echo "--out is needed" >&2; exit 2; }
 case $platform in
   linux-x86_64) modglob='_serpcycles.cpython-3*-x86_64-linux-gnu.so'
@@ -71,11 +71,13 @@ if [ -n "$modules" ]; then
   cp "$modules"/$modglob "$pkg/serpcycles/"
 fi
 if [ -n "$kernels" ]; then
+  # On Windows lib/ holds only these: the DLLs sit beside the module.
+  mkdir -p "$pkg/lib"
   cp "$kernels"/kernel_*.zst "$pkg/lib/"
 fi
 # Cycles loads only the compressed kernels. The standalone `cycles` program
 # is built beside the module but is not part of this.
-find "$pkg/lib" -maxdepth 1 \( -name 'kernel_*.cubin' -o -name 'kernel_*.ptx' \) -delete
+[ ! -d "$pkg/lib" ] || find "$pkg/lib" -maxdepth 1 \( -name 'kernel_*.cubin' -o -name 'kernel_*.ptx' \) -delete
 rm -f "$pkg/cycles" "$pkg/cycles_precompute" "$pkg/cycles.exe" "$pkg/cycles_precompute.exe"
 
 cp "$ROOT/LICENSE" "$pkg/LICENSE"
@@ -139,12 +141,17 @@ check_linux() {
   echo "$checked ELF files need no more than glibc $MAX_GLIBC and libstdc++ $MAX_GLIBCXX"
 }
 
-# On Windows nothing sets a library path, so every DLL that a module or
-# DLL here imports must sit beside it, come with Windows, or be Python's.
-# Cycles finds the NVIDIA driver at run time rather than importing it.
+# On Windows nothing sets a library path, so everything a module loads with
+# it, and everything those load in turn, must sit beside it, come with
+# Windows, or be Python's. Plugins that Open Image Denoise and Intel's SYCL
+# runtime load only when they find a GPU of theirs may also import that
+# GPU's driver, which comes with the driver; nothing may be a debug build.
 WINDOWS_DLLS='^(api-ms-win-.*|ext-ms-win-.*|kernel32|user32|gdi32|advapi32|shell32|shlwapi|ole32|oleaut32|ws2_32|bcrypt|crypt32|secur32|setupapi|cfgmgr32|dbghelp|psapi|version|iphlpapi|ntdll|winmm|comdlg32|userenv|powrprof|rpcrt4|opengl32|dxgi|d3d11|d3d12|ucrtbase|python3[0-9]*)\.dll$'
+GPU_DRIVER_DLLS='^(nvcuda|amdhip64_[0-9]+|ze_loader)\.dll$'
+DEBUG_CRT_DLLS='^(ucrtbased|vcruntime140d|vcruntime140_1d|msvcp140d)\.dll$'
 check_windows() {
-  local f d bad=0 checked=0 have
+  local f d lower bad=0 checked=0 have
+  local -A imports=() loaded=()
   for f in $(find "$pkg" -iname '*.dll' -not -path "$pkg/serpcycles/*"); do
     echo "not beside the module: ${f#"$pkg"/}" >&2
     bad=1
@@ -152,15 +159,46 @@ check_windows() {
   have=$(find "$pkg/serpcycles" -iname '*.dll' -printf '%f\n' | tr '[:upper:]' '[:lower:]' | sort -u)
   while IFS= read -r -d '' f; do
     checked=$((checked + 1))
-    for d in $(objdump -p "$f" | sed -n 's/^\s*DLL Name: //p' | tr '[:upper:]' '[:lower:]'); do
-      if ! grep -qxF "$d" <<< "$have" && ! grep -qE "$WINDOWS_DLLS" <<< "$d"; then
-        echo "missing: ${f#"$pkg"/} imports $d" >&2
-        bad=1
+    if [ "$(head -c 2 "$f")" != MZ ]; then
+      echo "not a DLL: ${f#"$pkg"/}" >&2
+      bad=1
+      continue
+    fi
+    lower=$(basename "$f" | tr '[:upper:]' '[:lower:]')
+    imports[$lower]=$(objdump -p "$f" | sed -n 's/^\s*DLL Name: //p' | tr '[:upper:]' '[:lower:]' | sort -u)
+    if grep -qE "$DEBUG_CRT_DLLS" <<< "${imports[$lower]}"; then
+      echo "a debug build: ${f#"$pkg"/}" >&2
+      bad=1
+    fi
+  done < <(find "$pkg/serpcycles" -type f \( -iname '*.dll' -o -iname '*.pyd' \) -print0)
+  # What importing a module loads with it, followed through every DLL.
+  local todo=() next
+  for f in "${!imports[@]}"; do
+    case $f in *.pyd) todo+=("$f"); loaded[$f]=1 ;; esac
+  done
+  while [ ${#todo[@]} -gt 0 ]; do
+    next=${todo[0]}; todo=("${todo[@]:1}")
+    for d in ${imports[$next]}; do
+      if [ -n "${imports[$d]+x}" ] && [ -z "${loaded[$d]+x}" ]; then
+        loaded[$d]=1; todo+=("$d")
       fi
     done
-  done < <(find "$pkg" -type f \( -iname '*.dll' -o -iname '*.pyd' \) -print0)
+  done
+  for f in "${!imports[@]}"; do
+    for d in ${imports[$f]}; do
+      if grep -qxF "$d" <<< "$have" || grep -qE "$WINDOWS_DLLS" <<< "$d"; then
+        continue
+      fi
+      if [ -z "${loaded[$f]+x}" ] && grep -qE "$GPU_DRIVER_DLLS" <<< "$d"; then
+        continue
+      fi
+      echo "missing: $f imports $d" >&2
+      bad=1
+    done
+  done
   [ $bad = 0 ] || { echo "the download would not load on a plain Windows" >&2; exit 1; }
-  echo "$checked DLLs and modules import only what is beside them, Windows' own and Python's"
+  echo "$checked DLLs and modules import only what is beside them, Windows' own and" \
+    "Python's (${#loaded[@]} load with the module; plugins may also import a GPU driver)"
 }
 
 if [ "$platform" = linux-x86_64 ]; then check_linux; else check_windows; fi
