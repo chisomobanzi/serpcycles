@@ -220,6 +220,11 @@ if [ $os = windows ]; then
   # Cycles installs its DLLs, and the C++ runtime's, at the top of the
   # prefix, beside where its own program would go.
   mv "$prefix"/*.dll "$prefix/serpcycles/"
+  # Cycles also installs debug DLLs whose content the fetch skipped, so
+  # they are still git LFS's few-line pointers.
+  for f in "$prefix"/serpcycles/*.dll; do
+    if [ "$(head -c 24 "$f")" = "version https://git-lfs." ]; then rm "$f"; fi
+  done
 fi
 if [ $mode != cpu ]; then
   mkdir -p "$prefix/license"
