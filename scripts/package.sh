@@ -76,7 +76,7 @@ ptx=$(names "$pkg/lib/kernel_compute_*.ptx.zst" 's/kernel_\(compute_[0-9]*\)\.pt
 optix=false
 [ -f "$pkg/lib/kernel_optix.ptx.zst" ] && optix=true
 [ -n "$pythons" ] || { echo "no modules in serpcycles/" >&2; exit 1; }
-commit=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)
+commit=${GITHUB_SHA:-$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)}
 json_list() { local first=1; printf '['; for x in $1; do
   [ $first = 1 ] || printf ', '; printf '"%s"' "$x"; first=0; done; printf ']'; }
 cat > "$pkg/serpcycles.json" <<EOF

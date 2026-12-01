@@ -138,6 +138,9 @@ jobs:
     runs-on: ubuntu-24.04
     container: quay.io/pypa/manylinux_2_28_x86_64
     steps:
+      # The checkout belongs to the runner's user; package.sh reads the
+      # commit and its time from git.
+      - run: git config --global --add safe.directory '*'
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
@@ -243,7 +246,7 @@ jobs:
             exit 1
           fi
           cat > notes.md <<EOF
-          Prebuilt serpcycles $version for Linux x86_64: the module for Python 3.10 to 3.14, Cycles 5.2.0 with its libraries, and GPU kernels for NVIDIA GTX 16 and RTX 20 to 50 cards (PTX for newer ones, driver 570 or newer). Without an NVIDIA card, Cycles renders on the CPU.
+          Prebuilt serpcycles $version for Linux x86_64: the module for Python 3.10 to 3.14, Cycles 5.2.0 with its libraries, and GPU kernels for NVIDIA GTX 16 and RTX 20 to 50 cards, with PTX for newer ones. Use NVIDIA driver 570 or newer. Without an NVIDIA card, Cycles renders on the CPU.
 
           Runs on glibc 2.28 or newer: Ubuntu 20.04, Debian 10, RHEL 8 and later. Unpack it anywhere and see README.txt inside; \`sha256sum -c SHA256SUMS\` checks the download.
 
