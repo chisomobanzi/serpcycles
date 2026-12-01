@@ -14,8 +14,10 @@
 #                      sm_XX or compute_XX for CUDA, or optix; needs the CUDA
 #                      toolkit
 #   --fetch-only       fetch Cycles and the libraries, then stop
-#   --cuda-arch LIST   kernels for --gpu, default "sm_75;sm_86;sm_89;sm_120;compute_75"
-#                      (RTX 20, 30, 40 and 50, and PTX for newer cards)
+#   --cuda-arch LIST   kernels for --gpu, default
+#                      "sm_61;sm_75;sm_86;sm_89;sm_120;compute_75" (GTX 10,
+#                      GTX 16 and RTX 20, RTX 30, 40 and 50, and PTX for
+#                      newer cards)
 #   --cuda DIR         the CUDA toolkit, default /usr/local/cuda
 #   --native           the CPU kernel for this machine only: quicker to build,
 #                      but not for sharing, as it may use instructions other
@@ -37,7 +39,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 mode=cpu
 kernel=""
 native=OFF
-arch="sm_75;sm_86;sm_89;sm_120;compute_75"
+arch="sm_61;sm_75;sm_86;sm_89;sm_120;compute_75"
 cuda=/usr/local/cuda
 work=$ROOT/work
 prefix=""
@@ -56,7 +58,7 @@ while [ $# -gt 0 ]; do
     --prefix) prefix=$2; shift ;;
     --python) python=$2; shift ;;
     --jobs) jobs=$2; shift ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift

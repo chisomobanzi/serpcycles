@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kernel: [sm_75, sm_86, sm_89, sm_120, compute_75, optix]
+        kernel: [sm_61, sm_75, sm_86, sm_89, sm_120, compute_75, optix]
     steps:
       - uses: actions/checkout@v4
       - name: Kernel from an earlier build
@@ -246,7 +246,7 @@ jobs:
             exit 1
           fi
           cat > notes.md <<EOF
-          Prebuilt serpcycles $version for Linux x86_64: the module for Python 3.10 to 3.14, Cycles 5.2.0 with its libraries, and GPU kernels for NVIDIA GTX 16 and RTX 20 to 50 cards, with PTX for newer ones. Use NVIDIA driver 570 or newer. Without an NVIDIA card, Cycles renders on the CPU.
+          Prebuilt serpcycles $version for Linux x86_64: the module for Python 3.10 to 3.14, Cycles 5.2.0 with its libraries, and GPU kernels for NVIDIA GTX 10, GTX 16 and RTX 20 to 50 cards, with PTX for newer ones. Use NVIDIA driver 570 or newer. Without an NVIDIA card, Cycles renders on the CPU.
 
           Runs on glibc 2.28 or newer: Ubuntu 20.04, Debian 10, RHEL 8 and later. Unpack it anywhere and see README.txt inside; \`sha256sum -c SHA256SUMS\` checks the download.
 
