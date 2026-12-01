@@ -14,7 +14,7 @@ OptiX, 960x540, a 101,888-triangle sphere on a floor under an HDRI. Time from th
 | material edit (`set_material`) | 9.1 ms, 10.6 | 1.7 ms |
 | hide or show | 7.4 ms, 8.8 | 0.5 ms |
 
-A gumball drag sending a transform every 16.7 ms gets 60 new frames a second. At 480x270 a transform takes 4 ms to the next frame on OptiX and 9 to 12 ms on the CPU. A transform rebuilds only the top-level BVH: Cycles' debug log shows the OptiX instance list (160 bytes for two objects) rebuilt, and no mesh BVH work or upload.
+A gumball drag sending a transform every 16.7 ms gets 60 new frames a second. At 480x270 a transform takes 4 ms to the next frame on OptiX and 9 to 13 ms on the CPU. A transform rebuilds only the top-level BVH: Cycles' debug log shows the OptiX instance list (160 bytes for two objects) rebuilt, and no mesh BVH work or upload.
 
 ## Navigation pacing
 
