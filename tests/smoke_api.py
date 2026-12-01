@@ -4,9 +4,10 @@
 
 PREFIX is where scripts/build.sh installed Cycles and the module. Small
 images by default, so a GPU is busy for a few seconds in all. --full
-measures at the sizes in docs/notes.md (960x540 live, 1280x720 finals). --no-perf
-reports the speed checks without failing on them, for slow machines such as
-CI runners. Exits 0 when every check passes.
+measures at the sizes in docs/notes.md (960x540 live, 1280x720 finals).
+The speed checks are a GPU's targets: they fail the run only on OPTIX or
+CUDA, and --no-perf makes them report there too, for a slower GPU. Exits 0
+when every check passes.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ ap.add_argument("--prefix", required=True, help="where scripts/build.sh installe
 ap.add_argument("--device", default="OPTIX", help="OPTIX, CUDA or CPU")
 ap.add_argument("--hdri", help="an equirectangular sky to light with (default: one made here)")
 ap.add_argument("--full", action="store_true", help="the sizes in docs/notes.md: 960x540 live, 1280x720 finals")
-ap.add_argument("--no-perf", action="store_true", help="report speed checks without failing on them")
+ap.add_argument("--no-perf", action="store_true", help="report the GPU speed checks without failing on them")
 args = ap.parse_args()
 PREFIX = os.path.abspath(args.prefix)
 sys.path.insert(0, os.path.join(PREFIX, "serpcycles"))
@@ -39,8 +40,8 @@ failures = []
 
 
 def check(cond, what, perf=False):
-    """A speed check only reports under --no-perf."""
-    if perf and args.no_perf:
+    """A speed check only reports on the CPU or under --no-perf."""
+    if perf and (args.no_perf or args.device.upper() == "CPU"):
         print(("  ok    " if cond else "  slow  ") + what, flush=True)
         return
     print(("  ok    " if cond else "  FAIL  ") + what, flush=True)
@@ -443,8 +444,8 @@ def navigate(gated):
 
 n_naive = navigate(False)
 n_gated = navigate(True)
-check(n_gated >= 40, f"gated navigation delivers frames ({n_gated} in 2 s, {n_naive} without the gate)",
-      perf=True)
+check(n_gated >= 10, f"gated navigation keeps frames coming ({n_gated} in 2 s, {n_naive} without the gate)")
+check(n_gated >= 40, f"gated navigation delivers 40 frames or more in 2 s ({n_gated})", perf=True)
 r.close()
 
 # --------------------------------------------------------------------- finals

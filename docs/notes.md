@@ -22,15 +22,15 @@ A gumball drag sending a transform every 16.7 ms gets 60 new frames a second. At
 
 | | change sent every tick | gated by `ready_to_reset()` |
 |---|---|---|
-| OptiX, the sphere (first sample about 15 ms) | 52 to 66, gaps up to 150 ms | 58 to 61, longest gap 35 to 48 ms |
+| OptiX, the sphere (first sample about 15 ms) | 52 to 66, gaps up to 165 ms | 58 to 61, longest gap 35 to 48 ms |
 | OptiX, nine glass spheres (31 to 34 ms) | 0 | 51, longest gap 49 to 52 ms |
-| CPU, the sphere | 0 | 40 to 56 at 480x270 or less, longest gap 52 to 59 ms |
+| CPU, the sphere | 0 | 39 to 56 at 480x270 or less, longest gap 52 to 82 ms |
 
 Cycles lowers the resolution only when an update would take more than about 47 ms (1/30 s with 40% slack), so the GPU frames stayed full size.
 
 ## Holding still
 
-A ring of 109,000 triangles at 960x540, denoiser off. OptiX: 64 samples at 0.34 s, 256 at 0.82 s, 1024 at 3.1 s. The CPU: 16 samples at 0.9 s, 64 at 2.8 s, about 96 at 4 s.
+A ring of 109,000 triangles at 960x540, denoiser off, adaptive sampling on (Cycles' default). OptiX: 64 samples at 0.34 s, 256 at 0.82 s, 1024 at 3.1 s. The CPU: 16 samples at 0.9 s, 64 at 2.8 s, about 96 at 4 s.
 
 Adaptive sampling against none, same scene: the frame shown 200 ms after a move has 1 sample against 49; the first refined frame (16 samples or more) comes at 347 ms against 75 ms; 256 samples at 0.83 s against 1.10 s; 1024 at 3.1 s against 3.9 s. So it converges sooner but refines in coarser steps, which is why a live view wants it off.
 
