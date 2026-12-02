@@ -22,12 +22,12 @@ Early. Every call is tested, but the API may change before 1.0.
 
 ## Download
 
-[serpcycles 0.1.0](https://github.com/chisomobanzi/serpcycles/releases/tag/v0.1.0) comes prebuilt for Linux x86_64: 92 MB, 215 MB unpacked. It holds the module for Python 3.10 to 3.14, Cycles with its libraries, GPU kernels for NVIDIA cards from the GTX 10 series onwards (driver 570 or newer) and a CC0 studio sky to light scenes with. It runs on glibc 2.28 or newer (Ubuntu 20.04, Debian 10, RHEL 8 and later); without an NVIDIA card, Cycles renders on the CPU.
+[serpcycles 0.2.0](https://github.com/chisomobanzi/serpcycles/releases/tag/v0.2.0) comes prebuilt for Linux x86_64 (92 MB, 215 MB unpacked) and Windows x86_64 (84 MB, 196 MB unpacked). Each holds the module for Python 3.10 to 3.14, Cycles with its libraries, GPU kernels for NVIDIA cards from the GTX 10 series onwards (driver 570 or newer) and a CC0 studio sky to light scenes with. Without an NVIDIA card, Cycles renders on the CPU. The Linux one runs on glibc 2.28 or newer (Ubuntu 20.04, Debian 10, RHEL 8 and later); the Windows one on Windows 10 and 11, and carries the Visual C++ runtime it needs.
 
-    sha256sum -c SHA256SUMS                   # both files from the release, side by side
-    tar xf serpcycles-0.1.0-linux-x86_64.tar.xz
+    sha256sum -c --ignore-missing SHA256SUMS  # beside the files from the release
+    tar xf serpcycles-0.2.0-linux-x86_64.tar.xz
 
-The folder it unpacks to is the prefix: use `serpcycles-0.1.0-linux-x86_64` where the examples below say `work/install`. Its sky is `sky/studio_small_09_2k.exr` inside it.
+The folder it unpacks to is the prefix: use `serpcycles-0.2.0-linux-x86_64` where the examples below say `work/install`. Its sky is `sky/studio_small_09_2k.exr` inside it. On Windows, unpack it with 7-Zip or with Python (`python -m tarfile -e serpcycles-0.2.0-windows-x86_64.tar.xz .`); Cycles' DLLs sit beside the module in `serpcycles\`.
 
 ## Build
 
