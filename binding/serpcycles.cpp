@@ -1057,7 +1057,7 @@ static py::tuple view_transform_test(
 PYBIND11_MODULE(_serpcycles, m)
 {
   m.doc() = "Drive a Cycles interactive session from Python";
-  m.attr("__version__") = "0.1.0";
+  m.attr("__version__") = "0.2.0";
   /* Where Cycles finds lib/ (compiled GPU kernels); the install prefix.
    * SERPCYCLES_LOG=info|debug|trace turns on Cycles' own log on stderr: at
    * info, every OptiX acceleration structure build says so. */

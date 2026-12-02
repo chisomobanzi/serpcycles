@@ -14,7 +14,7 @@ Early. Every call is tested, but the API may change before 1.0.
 
 | | |
 |---|---|
-| Platform | Linux x86_64. Windows is next, then macOS. |
+| Platform | Linux x86_64 and Windows x86_64. macOS is next. |
 | Python | 3.10 to 3.14 |
 | Devices | NVIDIA through OptiX or CUDA, and any x86-64 CPU |
 | Cycles | v5.2.0, with Blender's prebuilt libraries |
@@ -44,6 +44,8 @@ The script fetches Cycles v5.2.0 and the parts of Blender's prebuilt libraries t
     work/install/license/      their licences
 
 Each CUDA kernel takes a few minutes (2.5 to 4 on GitHub's 4-core machines) and several GB of memory, and they build one at a time; the default builds five (GTX 10, GTX 16 and RTX 20, RTX 30, 40 and 50) plus PTX for newer cards. `scripts/build.sh --help` lists the options. The OptiX headers come from [NVIDIA/optix-dev](https://github.com/NVIDIA/optix-dev) under NVIDIA's licence; they are needed to build, not to run.
+
+On Windows, run it in Git Bash with Visual Studio's C++ tools installed (tested with Visual Studio 2026 and Python 3.10 to 3.14 on GitHub's Windows Server 2025), for the CPU or with `--gpu-host`. The GPU kernels are the same files on every system, so take them from a Linux build. Cycles' DLLs go beside the module, in `work/install/serpcycles`, where Windows looks for them.
 
 ## Use
 
