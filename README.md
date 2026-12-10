@@ -4,6 +4,8 @@ Python bindings for [Cycles](https://projects.blender.org/blender/cycles), Blend
 
 It drives the Raytraced display mode of [Serpentine3D](https://github.com/chisomobanzi/Serpentine3D), the open-source NURBS modeller, where that mode is in development. Nothing in it is tied to Serpentine3D: any Python program that can make triangles can use it, such as FreeCAD, CadQuery or build123d.
 
+For FreeCAD there is a ready macro: [`examples/freecad`](examples/freecad) draws a live Cycles view over FreeCAD's own 3D view.
+
 ![A ring modelled in Serpentine3D and rendered with serpcycles](docs/ring.jpg)
 
 *A ring modelled in Serpentine3D and rendered with serpcycles: 160 samples, denoised.*

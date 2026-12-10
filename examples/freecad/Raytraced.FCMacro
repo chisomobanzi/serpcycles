@@ -1,0 +1,480 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Raytraced: a live Cycles view of the active FreeCAD document, drawn over
+its 3D view by serpcycles (https://github.com/chisomobanzi/serpcycles).
+
+Run it with a 3D view open (Macro > Macros... > Execute, or a toolbar
+button), and run it again to turn it off. Orbit, pan and zoom as usual: the
+mouse still drives FreeCAD's own camera, and the path-traced image follows
+it, as it follows a recompute, a part hidden or shown, or a new appearance.
+When the view holds still the image keeps refining and is denoised once at
+the end.
+
+FreeCAD's appearance presets (Brass, Steel, Chrome, Gold, Glass-like
+transparency and the rest) become physically based Cycles materials; any
+other colour renders as a plastic of that colour.
+
+Where serpcycles is: the SERPCYCLES_DIR environment variable, else the
+folder chosen the first time (kept in FreeCAD's preferences). That folder is
+an unpacked serpcycles release, the one holding serpcycles.json.
+"""
+import json
+import math
+import os
+import sys
+import time
+
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+from pivy import coin
+from PySide import QtCore, QtGui, QtWidgets
+
+PARAMS = "User parameter:BaseApp/Preferences/Macros/Raytraced"
+KEY = "_serpcycles_raytraced"          # where the running view is kept
+
+DEVICE = os.environ.get("SERPCYCLES_DEVICE", "OPTIX")
+SAMPLES = int(os.environ.get("SERPCYCLES_SAMPLES", "128"))
+SCALE = float(os.environ.get("SERPCYCLES_SCALE", "1.0"))   # render / pane pixels
+SKY_STRENGTH, SKY_TURN = 0.7, 90.0
+
+# FreeCAD appearance presets as physically based materials: base colour (None
+# keeps FreeCAD's own), metallic, roughness, transmission, ior, coat.
+PRESETS = {
+    "Aluminum":      ((0.91, 0.92, 0.92), 1.0, 0.32, 0.0, 1.5, 0.0),
+    "Brass":         ((0.91, 0.76, 0.42), 1.0, 0.22, 0.0, 1.5, 0.0),
+    "Bronze":        ((0.80, 0.52, 0.28), 1.0, 0.30, 0.0, 1.5, 0.0),
+    "Chrome":        ((0.55, 0.56, 0.56), 1.0, 0.04, 0.0, 1.5, 0.0),
+    "Copper":        ((0.95, 0.64, 0.54), 1.0, 0.24, 0.0, 1.5, 0.0),
+    "Gold":          ((1.00, 0.77, 0.34), 1.0, 0.18, 0.0, 1.5, 0.0),
+    "Silver":        ((0.97, 0.96, 0.91), 1.0, 0.14, 0.0, 1.5, 0.0),
+    "Steel":         ((0.56, 0.57, 0.58), 1.0, 0.28, 0.0, 1.5, 0.0),
+    "Pewter":        ((0.60, 0.60, 0.62), 1.0, 0.45, 0.0, 1.5, 0.0),
+    "Metalized":     (None, 1.0, 0.20, 0.0, 1.5, 0.0),
+    "Plastic":       (None, 0.0, 0.45, 0.0, 1.5, 0.0),
+    "Shiny Plastic": (None, 0.0, 0.10, 0.0, 1.5, 0.0),
+    "Satin":         (None, 0.0, 0.35, 0.0, 1.5, 0.0),
+    "Plaster":       (None, 0.0, 0.85, 0.0, 1.5, 0.0),
+    "Stone":         (None, 0.0, 0.75, 0.0, 1.5, 0.0),
+    "Wood":          (None, 0.0, 0.60, 0.0, 1.5, 0.3),
+    "Obsidian":      ((0.05, 0.05, 0.06), 0.0, 0.04, 0.0, 1.5, 0.0),
+    "Jade":          (None, 0.0, 0.25, 0.0, 1.5, 1.0),
+    "Emerald":       ((0.15, 0.85, 0.40), 0.0, 0.0, 1.0, 1.58, 0.0),
+    "Ruby":          ((1.00, 0.15, 0.20), 0.0, 0.0, 1.0, 1.77, 0.0),
+    "Default":       (None, 0.0, 0.40, 0.0, 1.5, 0.0),
+}
+
+
+# ------------------------------------------------------------ serpcycles
+def _prefix():
+    """The unpacked serpcycles release to use, asking once if need be."""
+    p = os.environ.get("SERPCYCLES_DIR") or App.ParamGet(PARAMS).GetString("Prefix")
+    if p and os.path.exists(os.path.join(p, "serpcycles.json")):
+        return p
+    p = QtWidgets.QFileDialog.getExistingDirectory(
+        Gui.getMainWindow(), "Where is serpcycles? (the unpacked release folder)")
+    if not p or not os.path.exists(os.path.join(p, "serpcycles.json")):
+        raise RuntimeError("serpcycles.json is not in that folder")
+    App.ParamGet(PARAMS).SetString("Prefix", p)
+    return p
+
+
+DEVICE_NAMES = {"OPTIX": "OptiX", "CUDA": "CUDA", "CPU": "CPU"}
+
+
+def _serpcycles():
+    prefix = _prefix()
+    # Cycles' colour libraries say "color management disabled" at info
+    # level, which FreeCAD would show as an error notification.
+    os.environ.setdefault("OCIO_LOGGING_LEVEL", "warning")
+    sys.path.insert(0, os.path.join(prefix, "serpcycles"))
+    import _serpcycles as sc
+    sc.init(prefix)
+    with open(os.path.join(prefix, "serpcycles.json")) as fh:
+        about = json.load(fh)
+    sky = about.get("sky")
+    return sc, (os.path.join(prefix, sky) if sky else None), about.get("version", "")
+
+
+# ------------------------------------------------------------ materials
+def _appearance_names():
+    """FreeCAD's appearance cards, keyed by their colour and shininess, so an
+    appearance picked from the list can be known again by its values."""
+    names = {}
+    try:
+        import Materials
+        for mat in Materials.MaterialManager().Materials.values():
+            if not mat.Directory.startswith("Appearance"):
+                continue
+            props = mat.AppearanceProperties
+            rgb = tuple(float(v) for v in props["DiffuseColor"].strip("()").split(",")[:3])
+            names[_key(rgb, float(props["Shininess"]))] = mat.Name
+    except Exception:  # noqa: BLE001  (an older FreeCAD: no material library)
+        pass
+    return names
+
+
+def _key(rgb, shininess):
+    return tuple(round(c, 2) for c in rgb) + (round(shininess, 2),)
+
+
+def _material(vobj, names):
+    """add_material keywords for this view object's appearance."""
+    try:
+        m = vobj.ShapeAppearance[0]
+        rgb, shine, clear = m.DiffuseColor[:3], m.Shininess, m.Transparency
+    except Exception:  # noqa: BLE001  (before FreeCAD 1.0)
+        rgb, shine = vobj.ShapeColor[:3], 0.9
+        clear = vobj.Transparency / 100.0
+    name = names.get(_key(rgb, shine))
+    if name in PRESETS:
+        base, metal, rough, trans, ior, coat = PRESETS[name]
+        colour = base or rgb
+    elif clear > 0.2:
+        colour, metal, rough, trans, ior, coat = rgb, 0.0, 0.02, 1.0, 1.5, 0.0
+    else:
+        colour, metal, trans, ior, coat = rgb, 0.0, 0.0, 1.5, 0.0
+        rough = max(0.08, min(0.8, 0.6 - 0.5 * shine))
+    return dict(color=tuple(float(c) for c in colour), metallic=metal,
+                roughness=rough, transmission=trans, ior=ior, coat=coat)
+
+
+# ------------------------------------------------------------ the scene
+def _drawn(obj):
+    """Visible, and so is every container it is in: hiding a Body from the
+    tree leaves its Tip's own Visibility on."""
+    if not obj.ViewObject.isVisible():
+        return False
+    parent = obj.getParentGeoFeatureGroup()
+    while parent is not None:
+        vp = getattr(parent, "ViewObject", None)
+        if vp is not None and not vp.isVisible():
+            return False
+        parent = parent.getParentGeoFeatureGroup()
+    return True
+
+
+def _shown(doc):
+    """The objects FreeCAD draws: visible shapes with faces, containers left
+    out (a PartDesign Body draws its Tip, which is in this list already)."""
+    for obj in doc.Objects:
+        if obj.isDerivedFrom("PartDesign::Body") or obj.isDerivedFrom("App::Part"):
+            continue
+        vobj = getattr(obj, "ViewObject", None)
+        shape = getattr(obj, "Shape", None)
+        if vobj is None or shape is None or not _drawn(obj):
+            continue
+        if shape.isNull() or not shape.Faces:
+            continue
+        yield obj
+
+
+def _placed(obj):
+    """obj's shape where FreeCAD draws it: a PartDesign feature's shape is in
+    its Body's coordinates, so the Body's placement (and any container's
+    above it) goes on top of the shape's own."""
+    shape = obj.Shape.copy()
+    try:
+        outer = obj.getGlobalPlacement().multiply(obj.Placement.inverse())
+        shape.Placement = outer.multiply(shape.Placement)
+    except Exception:  # noqa: BLE001
+        pass
+    return shape
+
+
+def _mesh(obj):
+    """Triangles for obj, with a fine angle so curved faces reflect smoothly
+    (polished metal shows every facet of Part's default mesh), and welded
+    only within each face so CAD edges stay crisp: tessellate() on a whole
+    shape shares vertices across its edges and smooths the normals over
+    them. MeshPart meshes the shape once at the fine angle (the mesh stays
+    on its faces), then each face reads its own part back."""
+    import numpy as np
+    shape = _placed(obj)
+    box = shape.BoundBox
+    tol = max(box.DiagonalLength * 5e-4, 0.002)
+    try:
+        import MeshPart
+        MeshPart.meshFromShape(Shape=shape, LinearDeflection=tol,
+                               AngularDeflection=0.12, Relative=False)
+    except Exception:  # noqa: BLE001  (no MeshPart: the coarser angle)
+        pass
+    vs, ts, n = [], [], 0
+    for face in shape.Faces:
+        pts, tris = face.tessellate(tol)
+        if not tris:
+            continue
+        vs.append(np.array([(p.x, p.y, p.z) for p in pts], dtype=np.float32))
+        ts.append(np.array(tris, dtype=np.int32) + n)
+        n += len(pts)
+    if not vs:
+        return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.int32), box
+    return np.concatenate(vs), np.concatenate(ts), box
+
+
+class Scene:
+    """What the renderer holds for each shown object, kept in step with the
+    document: a new shape adds a new mesh (and hides the old one), a new
+    appearance rebuilds the object's material, hiding hides."""
+
+    def __init__(self, r, doc):
+        self.r, self.doc, self.names = r, doc, _appearance_names()
+        self.objects = {}          # name -> [mesh index, material index, shape id, look, shown]
+        self.box = None
+
+    def sync(self):
+        changed = False
+        seen = set()
+        for obj in _shown(self.doc):
+            seen.add(obj.Name)
+            look = _material(obj.ViewObject, self.names)
+            shape_id = (obj.Shape.hashCode(), str(obj.getGlobalPlacement()))
+            entry = self.objects.get(obj.Name)
+            if entry is None or entry[2] != shape_id:
+                v, t, box = _mesh(obj)
+                if len(t) == 0:
+                    continue
+                if entry is not None:
+                    self.r.set_object_visible(entry[0], False)
+                    mat = entry[1]
+                    self.r.set_material(mat, **look)
+                else:
+                    mat = self.r.add_material(**look)
+                index = self.r.add_mesh(v, t, mat)
+                self.objects[obj.Name] = [index, mat, shape_id, look, True]
+                self.box = box if self.box is None else self.box.united(box)
+                changed = True
+                continue
+            if entry[3] != look:
+                self.r.set_material(entry[1], **look)
+                entry[3] = look
+                changed = True
+            if not entry[4]:
+                self.r.set_object_visible(entry[0], True)
+                entry[4] = changed = True
+        for name, entry in self.objects.items():
+            if name not in seen and entry[4]:
+                self.r.set_object_visible(entry[0], False)
+                entry[4] = False
+                changed = True
+        return changed
+
+
+# ------------------------------------------------------------ the view
+def _background():
+    """FreeCAD's 3D view background, to lay the render over, as it shows it."""
+    p = App.ParamGet("User parameter:BaseApp/Preferences/View")
+
+    def col(name, default):
+        c = p.GetUnsigned(name, default)
+        return QtGui.QColor((c >> 24) & 255, (c >> 16) & 255, (c >> 8) & 255)
+    if p.GetBool("Simple", False) or not p.GetBool("Gradient", True):
+        c = col("BackgroundColor", 0x1F1F1FFF)
+        return c, c
+    return col("BackgroundColor2", 0x335766FF), col("BackgroundColor3", 0xA7BFCAFF)
+
+
+def _camera(view, radius):
+    """(perspective?, eye, target, up, fov degrees or ortho height) of FreeCAD's camera."""
+    cam = view.getCameraNode()
+    pos = cam.position.getValue()
+    rot = cam.orientation.getValue()
+    d = rot.multVec(coin.SbVec3f(0, 0, -1))
+    up = rot.multVec(coin.SbVec3f(0, 1, 0))
+    fd = cam.focalDistance.getValue()
+    eye = [pos[i] for i in range(3)]
+    target = [pos[i] + d[i] * fd for i in range(3)]
+    upv = tuple(float(up[i]) for i in range(3))
+    if cam.getTypeId() == coin.SoPerspectiveCamera.getClassTypeId():
+        return (True, tuple(eye), tuple(target), upv,
+                math.degrees(cam.heightAngle.getValue()))
+    # A parallel camera: rays start on the eye's plane, so stand it well back.
+    back = [eye[i] - d[i] * 4 * radius for i in range(3)]
+    return (False, tuple(back), tuple(target), upv, cam.height.getValue())
+
+
+class Overlay(QtWidgets.QWidget):
+    """The render, painted over FreeCAD's 3D view. Mouse and wheel go
+    through to the view underneath, so FreeCAD's navigation drives it."""
+
+    def __init__(self, view, gl):
+        super().__init__(gl)
+        self.view, self.gl = view, gl
+        self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(QtCore.Qt.WA_NoSystemBackground)
+        self.setGeometry(gl.rect())
+        self.sc, self.sky, self.version = _serpcycles()
+        self.top, self.bottom = _background()
+        self.image, self.samples, self.r = None, 0, None
+        self.started = time.time()
+        self.pending = None
+        self.last_cam = None
+        self._open()
+        gl.installEventFilter(self)
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(16)
+        # FreeCAD's own view stays on screen until the first frame is in
+        self.hide()
+
+    # -- the renderer
+    def _open(self):
+        if self.r is not None:
+            self.r.close()
+        ratio = self.devicePixelRatioF() * SCALE
+        w = max(64, int(self.width() * ratio))
+        h = max(64, int(self.height() * ratio))
+        r = self.sc.Renderer(DEVICE, w, h)
+        kind = DEVICE if "CPU" not in r.device_name.upper() else "CPU"
+        self.device = f"{DEVICE_NAMES.get(kind, kind)} on {r.device_name}"
+        if self.sky:
+            r.set_environment(self.sky, SKY_STRENGTH, SKY_TURN)
+        r.set_view_transform("agx")
+        r.set_transparent_background(True)
+        r.set_adaptive_sampling(False)
+        r.set_samples(SAMPLES)
+        r.set_denoise(True, SAMPLES)     # once, at the last sample
+        self.r, self.size = r, (w, h)
+        self.scene = Scene(r, self.view.getViewer() and App.ActiveDocument)
+        self.scene.sync()
+        self._floor()
+        self.last_cam = None
+        self._send_camera(force=True)
+        r.start()
+
+    def _floor(self):
+        """An unseen floor under the model that keeps its shadows."""
+        import numpy as np
+        box = self.scene.box
+        if box is None:
+            return
+        c, s, z = box.Center, box.DiagonalLength * 20, box.ZMin
+        v = np.array([(c.x - s, c.y - s, z), (c.x + s, c.y - s, z),
+                      (c.x + s, c.y + s, z), (c.x - s, c.y + s, z)], np.float32)
+        t = np.array([(0, 1, 2), (0, 2, 3)], np.int32)
+        m = self.r.add_material((0.8, 0.8, 0.8))
+        self.r.add_mesh(v, t, m, smooth=False, shadow_catcher=True)
+
+    def _send_camera(self, force=False):
+        radius = self.scene.box.DiagonalLength if self.scene.box else 100.0
+        cam = _camera(self.view, radius)
+        if cam == self.last_cam and not force:
+            return
+        self.pending = cam
+        if force or self.r.ready_to_reset():
+            persp, eye, target, up, k = cam
+            if persp:
+                self.r.set_camera(eye, target, up, k)
+            else:
+                self.r.set_camera_ortho(eye, target, up, k)
+            self.last_cam, self.pending = cam, None
+
+    # -- every tick
+    def tick(self):
+        try:
+            if (self.width(), self.height()) != self._pane():
+                return
+            self._send_camera()
+            if self.pending is not None and self.r.ready_to_reset():
+                self._send_camera(force=True)
+            self._ticks = getattr(self, "_ticks", 0) + 1
+            if self._ticks % 15 == 0 and self.scene.sync():
+                self.r.start() if not self.r.samples() else None
+            f = self.r.frame()
+            if f is not None:
+                _, self.samples, _, rgba = f
+                h, w = rgba.shape[:2]
+                self._rgba = rgba            # the image points into this
+                self.image = QtGui.QImage(rgba.data, w, h, 4 * w,
+                                          QtGui.QImage.Format_RGBA8888)
+                if not self.isVisible():
+                    self.show()
+                    self.raise_()
+                self.update()
+        except Exception as e:  # noqa: BLE001
+            App.Console.PrintError(f"Raytraced: {e}\n")
+            stop()
+
+    def _pane(self):
+        return (self.gl.width(), self.gl.height())
+
+    def eventFilter(self, obj, ev):
+        if obj is self.gl and ev.type() == QtCore.QEvent.Resize:
+            self.setGeometry(self.gl.rect())
+            QtCore.QTimer.singleShot(300, self._reopen_if_resized)
+        return False
+
+    def _reopen_if_resized(self):
+        ratio = self.devicePixelRatioF() * SCALE
+        want = (max(64, int(self.width() * ratio)), max(64, int(self.height() * ratio)))
+        if want != self.size:
+            self._open()
+
+    def paintEvent(self, _):
+        p = QtGui.QPainter(self)
+        g = QtGui.QLinearGradient(0, 0, 0, self.height())
+        g.setColorAt(0, self.top)
+        g.setColorAt(1, self.bottom)
+        p.fillRect(self.rect(), g)
+        if self.image is not None:
+            p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
+            p.drawImage(self.rect(), self.image)
+        p.setPen(QtGui.QColor(200, 200, 200, 200))
+        f = p.font()
+        f.setPointSizeF(max(8.0, f.pointSizeF() * 0.95))
+        p.setFont(f)
+        done = self.samples >= SAMPLES
+        state = "denoised" if done else f"{self.samples} / {SAMPLES} samples"
+        p.drawText(self.rect().adjusted(14, 0, -14, -40),
+                   QtCore.Qt.AlignLeft | QtCore.Qt.AlignBottom,
+                   f"Raytraced by Cycles  ·  {self.device}  ·  {state}")
+        p.end()
+
+    def close_view(self):
+        self.timer.stop()
+        self.gl.removeEventFilter(self)
+        if self.r is not None:
+            self.r.close()
+            self.r = None
+        self.hide()
+        self.deleteLater()
+
+
+def _gl_widget(view):
+    """The widget FreeCAD's 3D view draws into: the viewport of its
+    QGraphicsView (Gui::View3DInventorViewer), a QOpenGLWidget."""
+    try:
+        return view.graphicsView().viewport()
+    except Exception:  # noqa: BLE001  (an older FreeCAD)
+        for w in QtWidgets.QApplication.allWidgets():
+            if (w.metaObject().className() == "Gui::View3DInventorViewer"
+                    and w.isVisible()):
+                return w.viewport()
+    raise RuntimeError("no 3D view to draw over")
+
+
+def start():
+    view = Gui.ActiveDocument.ActiveView
+    overlay = Overlay(view, _gl_widget(view))
+    setattr(Gui, KEY, overlay)
+    App.Console.PrintMessage(
+        f"Raytraced: serpcycles {overlay.version}, {overlay.device}, "
+        f"{overlay.size[0]}x{overlay.size[1]}\n")
+    return overlay
+
+
+def stop():
+    overlay = getattr(Gui, KEY, None)
+    if overlay is not None:
+        overlay.close_view()
+        setattr(Gui, KEY, None)
+
+
+def toggle():
+    if getattr(Gui, KEY, None) is not None:
+        stop()
+    else:
+        start()
+
+
+if __name__ == "__main__":
+    toggle()
