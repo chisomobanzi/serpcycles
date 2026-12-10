@@ -124,6 +124,26 @@ cat > "$pkg/serpcycles.json" <<EOF
 }
 EOF
 
+# Our libraries find each other through RPATH, not RUNPATH. The linker
+# searches LD_LIBRARY_PATH before a RUNPATH but after an RPATH, so with
+# RUNPATH a host that sets LD_LIBRARY_PATH to its own libraries hands ours
+# its versions instead: the FreeCAD snap's oneTBB 2021.11 in place of our
+# libtbb.so.12.17, and libembree4 then fails to load on a missing symbol.
+prefer_own_libs() {
+  local f rp n=0
+  while IFS= read -r -d '' f; do
+    [ "$(head -c 4 "$f" | od -An -c | tr -d ' ')" = '177ELF' ] || continue
+    rp=$(patchelf --print-rpath "$f" 2>/dev/null) || continue
+    [ -n "$rp" ] || continue
+    patchelf --force-rpath --set-rpath "$rp" "$f"
+    n=$((n + 1))
+  done < <(find "$pkg" -type f -print0)
+  if find "$pkg" -type f -print0 | xargs -0 readelf -d 2>/dev/null | grep -q '(RUNPATH)'; then
+    echo "a library still has a RUNPATH" >&2; exit 1
+  fi
+  echo "$n ELF files look in their own folders first (RPATH)"
+}
+
 # The oldest Linux it runs on is set by the newest symbol versions it needs.
 check_linux() {
   local f syms g x bad=0 checked=0
@@ -203,7 +223,7 @@ check_windows() {
     "Python's (${#loaded[@]} load with the module; plugins may also import a GPU driver)"
 }
 
-if [ "$platform" = linux-x86_64 ]; then check_linux; else check_windows; fi
+if [ "$platform" = linux-x86_64 ]; then prefer_own_libs; check_linux; else check_windows; fi
 
 # Windows and macOS see two names that differ only in case as one.
 same=$(cd "$stage" && find "$name" | tr '[:upper:]' '[:lower:]' | sort | uniq -d)

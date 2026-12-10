@@ -29,6 +29,7 @@
 #include "scene/camera.h"
 #include "scene/film.h"
 #include "scene/integrator.h"
+#include "scene/light.h"
 #include "scene/mesh.h"
 #include "scene/object.h"
 #include "scene/pass.h"
@@ -667,6 +668,7 @@ class Renderer {
       graph->connect(env->output("Color"), bg->input("Color"));
       graph->connect(bg->output("Background"), graph->output()->input("Surface"));
       set_world(scene, std::move(graph));
+      add_sky_light(scene);
       return true;
     });
   }
@@ -949,6 +951,33 @@ class Renderer {
     return finished_;
   }
 
+  /* Lets Cycles sample the sky by where its light is (an importance map),
+   * not only where rays happen to go. Without it a small bright source in
+   * the sky, a studio's softbox or the sun, is found only by chance: renders
+   * stay noisy for longer, and a sun lights the scene as flatly as an
+   * overcast day while its glints come out as fireflies. Blender's World
+   * does the same by default (Multiple Importance, map resolution 1024).
+   * Cycles turns it off by itself for a plain-colour world. */
+  void add_sky_light(Scene *scene)
+  {
+    if (sky_light_ != nullptr) {
+      return;
+    }
+    BackgroundLight *light = scene->create_node<BackgroundLight>();
+    array<Node *> used_shaders;
+    used_shaders.push_back_slow(scene->default_background);
+    light->set_used_shaders(used_shaders);
+    light->set_use_mis(true);
+    light->set_map_resolution(1024);
+    Object *object = scene->create_node<Object>();
+    object->set_geometry(light);
+    object->set_tfm(transform_identity());
+    object->set_visibility(PATH_RAY_VISIBILITY_ALL & ~PATH_RAY_VISIBILITY_CAMERA);
+    light->tag_update(scene);
+    object->tag_update(scene);
+    sky_light_ = object;
+  }
+
   static void set_world(Scene *scene, unique_ptr<ShaderGraph> graph)
   {
     Shader *shader = scene->default_background;
@@ -994,6 +1023,7 @@ class Renderer {
   FrameDriver *driver_ = nullptr;
   vector<Shader *> shaders_;
   vector<ObjectSlot> objects_;
+  Object *sky_light_ = nullptr;   /* the sky's importance map, once there is a sky */
   bool started_ = false;
   std::atomic<bool> finished_{false};
   std::atomic<int> finished_samples_{0};
@@ -1057,7 +1087,7 @@ static py::tuple view_transform_test(
 PYBIND11_MODULE(_serpcycles, m)
 {
   m.doc() = "Drive a Cycles interactive session from Python";
-  m.attr("__version__") = "0.2.0";
+  m.attr("__version__") = "0.2.1";
   /* Where Cycles finds lib/ (compiled GPU kernels); the install prefix.
    * SERPCYCLES_LOG=info|debug|trace turns on Cycles' own log on stderr: at
    * info, every OptiX acceleration structure build says so. */
